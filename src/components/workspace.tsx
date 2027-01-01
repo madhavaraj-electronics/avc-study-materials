@@ -527,9 +527,12 @@ export default function Workspace({
     authStatus,
     profileStatus,
     accessStatus,
+    adminCheckStatus,
+    isAdminVerified,
     profile,
     profileError,
     refreshProfile,
+    verifyAdminAccess,
     setProfileDirect,
     signOut,
   } = useAuth();
@@ -540,11 +543,20 @@ export default function Workspace({
 
   const isAuthPage = Object.hasOwn(actions, page) || page === "verify";
   const isAdminLogin = page === "admin" && id === "login";
+  const isProtectedAdmin = page === "admin" && !isAdminLogin;
   const isProtectedStudent = PROTECTED_STUDENT_PAGES.has(page);
+
+  // Redirect unauthenticated visitors from protected /admin/* routes to /admin/login
+  useEffect(() => {
+    if (isProtectedAdmin && authStatus === "unauthenticated") {
+      navigate("/admin/login", { replace: true });
+    }
+  }, [isProtectedAdmin, authStatus, navigate]);
 
   useEffect(() => {
     if (isAuthPage || isAdminLogin) return;
     if (isProtectedStudent && authStatus !== "authenticated") return;
+    if (isProtectedAdmin && !isAdminVerified) return;
     const query = Object.fromEntries(new URLSearchParams(location.search));
     const adminRoute = page === "admin" ? resolveAdminRoute(id, query) : null;
     const filters = {
@@ -565,7 +577,18 @@ export default function Workspace({
         setData({ ...r, filters, adminRoute });
       })
       .catch((e) => setError(e.message));
-  }, [page, id, semester, location.search, isAuthPage, isAdminLogin, isProtectedStudent, authStatus]);
+  }, [
+    page,
+    id,
+    semester,
+    location.search,
+    isAuthPage,
+    isAdminLogin,
+    isProtectedStudent,
+    isProtectedAdmin,
+    authStatus,
+    isAdminVerified,
+  ]);
 
   if (isAdminLogin) {
     return <Auth page="login" adminMode departments={departments} />;
@@ -650,6 +673,76 @@ export default function Workspace({
     );
   }
 
+  // Protected Admin Route Guards — wait for auth, profile, and DB-level is_admin() check
+  if (isProtectedAdmin) {
+    if (
+      authStatus === "loading" ||
+      (authStatus === "authenticated" &&
+        (profileStatus === "idle" ||
+          profileStatus === "loading" ||
+          adminCheckStatus === "loading"))
+    ) {
+      return <p role="status">Verifying administrator access…</p>;
+    }
+
+    if (authStatus === "unauthenticated") {
+      return <p role="status">Redirecting to Admin Login…</p>;
+    }
+
+    if (
+      profileStatus === "error" ||
+      profileStatus === "missing" ||
+      adminCheckStatus === "error"
+    ) {
+      return (
+        <div role="alert" className="panel stack max-w-lg mx-auto">
+          <h2>Unable to verify administrator access</h2>
+          <p className="text-sm text-red-600">
+            {profileError || "Could not verify administrator privileges with Supabase."}
+          </p>
+          <div className="row flex-wrap gap-2">
+            <Button
+              onClick={async () => {
+                const p = await refreshProfile();
+                if (p?.role === "admin") await verifyAdminAccess();
+              }}
+            >
+              Retry verification
+            </Button>
+            {logoutButton}
+          </div>
+        </div>
+      );
+    }
+
+    if (accessStatus === "suspended") {
+      return (
+        <div className="panel stack max-w-md mx-auto">
+          <h2>Account suspended</h2>
+          <p>Your account has been suspended and cannot access the Admin Portal.</p>
+          {logoutButton}
+        </div>
+      );
+    }
+
+    if (!isAdminVerified) {
+      return (
+        <div className="panel stack max-w-md mx-auto">
+          <h2>Administrator access required</h2>
+          <p>
+            Your account does not have administrator privileges. Student accounts are not permitted to access the Admin Portal.
+          </p>
+          <div className="row flex-wrap gap-2">
+            <Link href="/dashboard" className="accent text-sm font-semibold">
+              Back to Student Dashboard
+            </Link>
+            {logoutButton}
+          </div>
+        </div>
+      );
+    }
+  }
+
   if (error) {
     return (
       <div role="alert" className="panel stack max-w-lg mx-auto">
@@ -675,6 +768,7 @@ export default function Workspace({
           table={adminRoute?.table || "dashboard"}
           data={data}
           offset={Number(f.offset || 0)}
+          adminProfile={profile}
         />
       </div>
     );
@@ -697,7 +791,7 @@ export default function Workspace({
         <Link href="/profile">Profile</Link>
         <Link href="/settings">Settings</Link>
         <Link href="/payments">Payments</Link>
-        {profile?.role === "admin" && (
+        {isAdminVerified && (
           <Link className="accent font-semibold" href="/admin/dashboard">
             Admin Portal
           </Link>

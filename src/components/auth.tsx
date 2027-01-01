@@ -69,6 +69,8 @@ export default function Auth({
     isRecoveryMode,
     clearRecoveryMode,
     refreshProfile,
+    verifyAdminAccess,
+    signOut,
   } = useAuth();
 
   const resolvedInitialAction = adminMode
@@ -139,7 +141,7 @@ export default function Auth({
         </div>
         {adminMode ? (
           <p className="text-sm">
-            Sign in with your administrator email, strong password (min {ADMIN_MIN_PASSWORD} characters), and authenticator code.
+            Sign in with your authorized administrator email and password. Access is verified against the database before opening the Admin Portal.
           </p>
         ) : action === "register" ? (
           <p className="text-sm">
@@ -162,18 +164,10 @@ export default function Auth({
 
       {adminMode && (
         <div
-          role="alert"
-          className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-3 text-sm text-amber-950 dark:border-amber-600/70 dark:bg-amber-950/50 dark:text-amber-100 stack gap-1.5"
+          role="note"
+          className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
         >
-          <p className="font-semibold text-amber-950 dark:text-amber-100">
-            Admin authentication is scheduled for Phase 4.
-          </p>
-          <p className="text-amber-900 dark:text-amber-200 leading-relaxed">
-            Phase 3 implements student registration, login, session management, and password recovery only.
-          </p>
-          <Link href="/admin/dashboard" className="text-xs font-semibold underline w-fit">
-            Preview Admin Dashboard →
-          </Link>
+          Administrator accounts cannot be created through public registration. Contact your system administrator or assign the <code className="font-mono">admin</code> role in Supabase.
         </div>
       )}
 
@@ -231,15 +225,80 @@ export default function Auth({
           if (busy) return;
           setMessage("");
 
-          if (adminMode) {
-            setTone("info");
-            setMessage("Administrator authentication will be implemented in Phase 4.");
-            return;
-          }
-
           if (!supabase) {
             setTone("error");
             setMessage("Supabase is not configured in this environment.");
+            return;
+          }
+
+          if (adminMode) {
+            if (!emailValid) {
+              setTone("error");
+              setMessage("Please enter a valid administrator email address.");
+              return;
+            }
+            if (!password) {
+              setTone("error");
+              setMessage("Please enter your password.");
+              return;
+            }
+            setBusy(true);
+            try {
+              const { data, error } = await supabase.auth.signInWithPassword({
+                email: email.trim().toLowerCase(),
+                password,
+              });
+
+              if (error) {
+                setTone("error");
+                setMessage(friendlyAuthError(error.message));
+                return;
+              }
+
+              if (!data.user || !data.session) {
+                setTone("error");
+                setMessage("Sign-in succeeded without an active session. Please try again.");
+                return;
+              }
+
+              const loadedProfile = await refreshProfile(data.user);
+              if (!loadedProfile) {
+                await signOut();
+                setTone("error");
+                setMessage("Unable to verify your profile record in Supabase. Please contact the system administrator.");
+                return;
+              }
+
+              if (loadedProfile.suspended) {
+                await signOut();
+                setTone("error");
+                setMessage("This administrator account is suspended and cannot access the Admin Portal.");
+                return;
+              }
+
+              if (!loadedProfile.approved) {
+                await signOut();
+                setTone("error");
+                setMessage("This account is pending approval and cannot access the Admin Portal.");
+                return;
+              }
+
+              // Database-level privilege verification via is_admin() RPC
+              const dbAllowed = await verifyAdminAccess(data.user);
+              if (loadedProfile.role !== "admin" || !dbAllowed) {
+                await signOut();
+                setTone("error");
+                setMessage("Access denied. This account does not have administrator privileges.");
+                return;
+              }
+
+              navigate("/admin/dashboard", { replace: true });
+            } catch (err) {
+              setTone("error");
+              setMessage(friendlyAuthError((err as Error).message));
+            } finally {
+              setBusy(false);
+            }
             return;
           }
 

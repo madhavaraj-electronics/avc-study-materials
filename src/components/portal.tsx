@@ -64,7 +64,7 @@ export function Portal({
   departments: Department[];
 }) {
   const navigate = useNavigate();
-  const { authStatus, user, profile, signOut } = useAuth();
+  const { authStatus, isAdminVerified, user, profile, signOut } = useAuth();
   const [dark, setDark] = useState(false);
   const [open, setOpen] = useState(false);
   const [departments, setDepartments] = useState<Department[]>(initialDepartments);
@@ -175,7 +175,7 @@ export function Portal({
                 Log in
               </Link>
             )}
-            {profile?.role === "admin" && (
+            {isAdminVerified && (
               <Link
                 className="mobile-login accent font-semibold"
                 href="/admin/dashboard"
@@ -208,7 +208,7 @@ export function Portal({
                   <UserCircle2 size={18} className="accent shrink-0" />
                   <span className="truncate">{displayName}</span>
                 </Link>
-                {profile?.role === "admin" && (
+                {isAdminVerified && (
                   <Link
                     href="/admin/dashboard"
                     className="hidden sm:inline-flex items-center gap-1 text-xs font-semibold accent px-2 py-1 rounded-lg border border-blue-200 dark:border-blue-800"

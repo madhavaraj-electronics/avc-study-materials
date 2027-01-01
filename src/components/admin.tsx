@@ -28,6 +28,8 @@ import { Link } from "./Link";
 import { forms, formatRupees, label } from "../lib/forms";
 import { Button } from "./ui/button";
 import { api, type Row } from "./api";
+import { useAuth } from "./authContext";
+import type { ProfileRow } from "../lib/database.types";
 
 const ADMIN_SECTIONS = [
   { key: "dashboard", label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
@@ -116,7 +118,7 @@ function PdfDropUploader({
       return;
     }
     onError(
-      `Validated "${file.name}" (${formatBytes(file.size)}) locally. Uploads are disabled in this frontend-only preview.`,
+      `Validated "${file.name}" (${formatBytes(file.size)}) locally. PDF uploads will be enabled in Phase 5.`,
     );
     if (inputRef.current) inputRef.current.value = "";
   }
@@ -162,7 +164,13 @@ function PdfDropUploader({
   );
 }
 
-function DashboardView({ data }: { data: Row }) {
+function DashboardView({
+  data,
+  adminProfile,
+}: {
+  data: Row;
+  adminProfile?: ProfileRow | null;
+}) {
   const s = data.stats || {};
   const cards = [
     { label: "Registered Students", value: s.students ?? 0, icon: Users, sub: `${s.suspended_students ?? 0} suspended (sample)` },
@@ -180,7 +188,10 @@ function DashboardView({ data }: { data: Row }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2>Admin Dashboard</h2>
-          <p>Frontend preview showing sample academic repository statistics.</p>
+          <p>
+            Signed in as <strong>{adminProfile?.full_name || "Administrator"}</strong>
+            {adminProfile?.email ? ` (${adminProfile.email})` : ""}. Live management tools, PDF uploads, and payments are planned for Phase 5.
+          </p>
         </div>
         <div className="row flex-wrap gap-2">
           <Link
@@ -258,12 +269,12 @@ function SettingsView({
 
   function saveSettings(e: React.FormEvent) {
     e.preventDefault();
-    onToast("Settings are read-only in this frontend-only preview (no backend connected).", "error");
+    onToast("Settings updates are deferred to Phase 5 (management actions are not enabled yet).", "error");
   }
 
   function postAnnouncement(e: React.FormEvent) {
     e.preventDefault();
-    onToast("Announcements cannot be published in this frontend-only preview (no backend connected).", "error");
+    onToast("Publishing announcements is deferred to Phase 5 (management actions are not enabled yet).", "error");
   }
 
   return (
@@ -272,10 +283,10 @@ function SettingsView({
       <div className="panel stack">
         <h3>Payment Gateway Status</h3>
         <div className="row gap-2">
-          <span className="badge badge-amber">Payments Not Configured (Preview)</span>
+          <span className="badge badge-amber">Payments Not Configured (Phase 5)</span>
         </div>
         <p className="text-sm">
-          Online payment processing is removed in this frontend-only preview. All sample screens remain available for visual inspection.
+          Online payment processing and management mutations are deferred to Phase 5. Administrator session and authorization are active.
         </p>
       </div>
 
@@ -428,17 +439,21 @@ export function Admin({
   table,
   data,
   offset,
+  adminProfile,
 }: {
   section: string;
   table: string;
   data: Row;
   offset: number;
+  adminProfile?: ProfileRow | null;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const { signOut } = useAuth();
   const [edit, setEdit] = useState<Row | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: "success" | "error" } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [searchText, setSearchText] = useState("");
   const [confirmState, setConfirmState] = useState<{
     title: string;
@@ -470,6 +485,19 @@ export function Admin({
       showToast((e as Error).message, "error");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await signOut();
+      navigate("/admin/login", { replace: true });
+    } catch (e) {
+      showToast((e as Error).message || "Unable to sign out right now.", "error");
+    } finally {
+      setSigningOut(false);
     }
   }
 
@@ -510,8 +538,10 @@ export function Admin({
     <div className="admin-shell">
       <aside className="admin-side">
         <div className="hidden lg:block px-3 pb-3 mb-2 border-b border-slate-200 dark:border-slate-700">
-          <strong className="text-sm">Admin Portal</strong>
-          <p className="text-xs muted">A.V.C. Study Materials</p>
+          <strong className="text-sm">{adminProfile?.full_name || "Administrator"}</strong>
+          <p className="text-xs muted truncate" title={adminProfile?.email || undefined}>
+            {adminProfile?.email || "A.V.C. Admin Portal"}
+          </p>
         </div>
         {ADMIN_SECTIONS.map((item) => {
           const Icon = item.icon;
@@ -528,15 +558,20 @@ export function Admin({
             </Link>
           );
         })}
-        <Link href="/admin/login" className="admin-nav-link w-full text-left mt-2">
+        <button
+          type="button"
+          className="admin-nav-link w-full text-left mt-2"
+          disabled={signingOut}
+          onClick={handleLogout}
+        >
           <LogOut size={17} />
-          <span>Admin Login</span>
-        </Link>
+          <span>{signingOut ? "Signing out…" : "Log out"}</span>
+        </button>
       </aside>
 
       <div className="stack">
         <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 dark:border-amber-600/70 dark:bg-amber-950/50 dark:text-amber-100">
-          <strong>Frontend Preview:</strong> Displaying local sample data only. No backend authentication, database, or file storage is connected.
+          <strong>Admin Access Verified:</strong> Your administrator session is authenticated and verified via Supabase. Table records, PDF uploads, payments, and editing actions below remain read-only sample views until Phase 5.
         </div>
 
         {toast && (
@@ -554,7 +589,7 @@ export function Admin({
         )}
 
         {section === "dashboard" ? (
-          <DashboardView data={data} />
+          <DashboardView data={data} adminProfile={adminProfile} />
         ) : section === "settings" ? (
           <SettingsView data={data} onToast={showToast} />
         ) : (

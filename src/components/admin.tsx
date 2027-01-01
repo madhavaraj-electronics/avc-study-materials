@@ -12,9 +12,9 @@ import {
   Edit3,
   Eye,
   FileText,
-  IndianRupee,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Plus,
   RefreshCw,
   Search,
@@ -30,10 +30,20 @@ import { Button } from "./ui/button";
 import { api, type Row } from "./api";
 import { AcademicAdmin } from "./AcademicAdmin";
 import { MaterialsAdmin } from "./MaterialsAdmin";
+import {
+  AnnouncementsAdmin,
+  AuditLogsAdmin,
+  StudentsAdmin,
+} from "./CommunityAdmin";
 import { useAuth } from "./authContext";
 import { getAcademicCounts, type AcademicCounts } from "../lib/academics";
 import { getMaterialStats, type MaterialStats } from "../lib/materials";
-import type { ProfileRow } from "../lib/database.types";
+import {
+  getStudentStats,
+  listAuditLogs,
+  type StudentStats,
+} from "../lib/community";
+import type { AdminAuditLogRow, ProfileRow } from "../lib/database.types";
 
 const ADMIN_SECTIONS = [
   { key: "dashboard", label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
@@ -41,6 +51,7 @@ const ADMIN_SECTIONS = [
   { key: "subjects", label: "Subjects & Units", href: "/admin/subjects", icon: BookOpen },
   { key: "materials", label: "PDF Materials", href: "/admin/materials", icon: FileText },
   { key: "students", label: "Students", href: "/admin/students", icon: Users },
+  { key: "announcements", label: "Announcements", href: "/admin/announcements", icon: Megaphone },
   { key: "payments", label: "Payments", href: "/admin/payments", icon: CreditCard },
   { key: "settings", label: "Settings", href: "/admin/settings", icon: Settings },
   { key: "audit-logs", label: "Audit Logs", href: "/admin/audit-logs", icon: ClipboardList },
@@ -122,7 +133,7 @@ function PdfDropUploader({
       return;
     }
     onError(
-      `Validated "${file.name}" (${formatBytes(file.size)}) locally. PDF uploads will be enabled in Phase 5.`,
+      `Validated "${file.name}" (${formatBytes(file.size)}) locally. Use the PDF Materials page to upload files to Supabase Storage.`,
     );
     if (inputRef.current) inputRef.current.value = "";
   }
@@ -152,8 +163,8 @@ function PdfDropUploader({
         <Upload size={18} className="accent" />
         <p className="text-xs">
           {hasFile
-            ? "Drag & drop a replacement PDF (max 4 MB) — preview only"
-            : "Drag & drop a PDF here (max 4 MB) — preview only"}
+            ? "Drag & drop a replacement PDF (max 4 MB)"
+            : "Drag & drop a PDF here (max 4 MB)"}
         </p>
         <Button
           type="button"
@@ -169,7 +180,6 @@ function PdfDropUploader({
 }
 
 function DashboardView({
-  data,
   adminProfile,
 }: {
   data: Row;
@@ -177,6 +187,8 @@ function DashboardView({
 }) {
   const [counts, setCounts] = useState<AcademicCounts | null>(null);
   const [matStats, setMatStats] = useState<MaterialStats | null>(null);
+  const [studentStats, setStudentStats] = useState<StudentStats | null>(null);
+  const [recentLogs, setRecentLogs] = useState<AdminAuditLogRow[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -184,31 +196,36 @@ function DashboardView({
       .then((c) => {
         if (active) setCounts(c);
       })
-      .catch(() => {
-        // Leave counts unset if unavailable.
-      });
+      .catch(() => {});
     getMaterialStats()
       .then((ms) => {
         if (active) setMatStats(ms);
       })
-      .catch(() => {
-        // Leave material stats unset if migration 0005 isn't applied yet.
-      });
+      .catch(() => {});
+    getStudentStats()
+      .then((ss) => {
+        if (active) setStudentStats(ss);
+      })
+      .catch(() => {});
+    listAuditLogs(8)
+      .then((logs) => {
+        if (active) setRecentLogs(logs);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
   }, []);
 
-  const s = data.stats || {};
   const cards = [
+    { label: "Registered Students", value: studentStats ? studentStats.total : "…", icon: Users, sub: studentStats ? `${studentStats.active} active · ${studentStats.suspended} suspended` : "Live in Supabase" },
     { label: "Departments", value: counts ? counts.departments : "…", icon: Building2, sub: "Live in Supabase" },
-    { label: "Semesters", value: counts ? counts.semesters : "…", icon: LayoutDashboard, sub: "Live in Supabase" },
     { label: "Subjects", value: counts ? counts.subjects : "…", icon: BookOpen, sub: "Live in Supabase" },
     { label: "Units", value: counts ? counts.units : "…", icon: ClipboardList, sub: "Live in Supabase" },
     { label: "Uploaded PDFs", value: matStats ? matStats.withPdf : "…", icon: FileText, sub: matStats ? `${matStats.published} published` : "Live in Supabase" },
     { label: "Total PDF Views", value: matStats ? matStats.totalViews : "…", icon: Eye, sub: "Live in Supabase" },
     { label: "Total Downloads", value: matStats ? matStats.totalDownloads : "…", icon: Download, sub: "Live in Supabase" },
-    { label: "Total Revenue", value: formatRupees(s.revenue_paise || 0), icon: IndianRupee, sub: "Payments inactive" },
+    { label: "Pending Students", value: studentStats ? studentStats.pending : "…", icon: CheckCircle2, sub: "Live in Supabase" },
   ];
 
   return (
@@ -218,7 +235,7 @@ function DashboardView({
           <h2>Admin Dashboard</h2>
           <p>
             Signed in as <strong>{adminProfile?.full_name || "Administrator"}</strong>
-            {adminProfile?.email ? ` (${adminProfile.email})` : ""}. Departments, semesters, subjects, units, and PDF materials are connected live to Supabase.
+            {adminProfile?.email ? ` (${adminProfile.email})` : ""}. Live academic, PDF, student, announcement, and audit data connected to Supabase.
           </p>
         </div>
         <div className="row flex-wrap gap-2">
@@ -229,10 +246,10 @@ function DashboardView({
             <Plus size={16} /> Upload PDF
           </Link>
           <Link
-            href="/admin/subjects"
+            href="/admin/announcements"
             className="border border-slate-300 dark:border-slate-600 text-sm font-semibold px-4 py-2 rounded-lg"
           >
-            Manage Subjects
+            Post Announcement
           </Link>
         </div>
       </div>
@@ -260,11 +277,11 @@ function DashboardView({
             View all →
           </Link>
         </div>
-        {!s.recent_activities?.length ? (
+        {!recentLogs.length ? (
           <p>No administrative actions logged yet.</p>
         ) : (
           <div className="stack gap-2">
-            {s.recent_activities.map((a: Row) => (
+            {recentLogs.map((a) => (
               <div
                 key={a.id}
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-2 text-sm"
@@ -272,7 +289,7 @@ function DashboardView({
                 <span>
                   <strong>{a.actor_name || a.actor_email || "Admin"}</strong>{" "}
                   <span className="muted">{a.action}</span>{" "}
-                  <code className="text-xs">{a.target}</code>
+                  {a.target_label ? <code className="text-xs">{a.target_label}</code> : null}
                 </span>
                 <small>{new Date(a.created_at).toLocaleString()}</small>
               </div>
@@ -292,17 +309,10 @@ function SettingsView({
   onToast: (msg: string, tone: "success" | "error") => void;
 }) {
   const [settings, setSettings] = useState<Row>(data.settings || {});
-  const [newTitle, setNewTitle] = useState("");
-  const [newBody, setNewBody] = useState("");
 
   function saveSettings(e: React.FormEvent) {
     e.preventDefault();
-    onToast("Settings updates are deferred to Phase 5 (management actions are not enabled yet).", "error");
-  }
-
-  function postAnnouncement(e: React.FormEvent) {
-    e.preventDefault();
-    onToast("Publishing announcements is deferred to Phase 5 (management actions are not enabled yet).", "error");
+    onToast("Portal display settings editing is not enabled yet.", "error");
   }
 
   return (
@@ -311,11 +321,21 @@ function SettingsView({
       <div className="panel stack">
         <h3>Payment Gateway Status</h3>
         <div className="row gap-2">
-          <span className="badge badge-amber">Payments Not Configured (Phase 5)</span>
+          <span className="badge badge-amber">Payments Not Configured</span>
         </div>
         <p className="text-sm">
-          Online payment processing and management mutations are deferred to Phase 5. Administrator session and authorization are active.
+          Online payment processing is not yet enabled. Online PDF reading remains free for authorized students.
         </p>
+      </div>
+
+      <div className="panel stack max-w-xl">
+        <h3>Announcements</h3>
+        <p className="text-sm">
+          Create, edit, publish, target (college-wide, department, or semester), and delete announcements directly in Supabase.
+        </p>
+        <Link href="/admin/announcements" className="accent text-sm font-semibold">
+          Open Announcements Manager →
+        </Link>
       </div>
 
       <form className="panel stack max-w-xl" onSubmit={saveSettings}>
@@ -357,32 +377,6 @@ function SettingsView({
         </label>
         <Button type="submit" className="w-fit">
           Save settings
-        </Button>
-      </form>
-
-      <form className="panel stack max-w-xl" onSubmit={postAnnouncement}>
-        <h3>Publish Announcement</h3>
-        <label>
-          Title
-          <input
-            className="field"
-            required
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-          />
-        </label>
-        <label>
-          Message
-          <textarea
-            className="field"
-            rows={3}
-            required
-            value={newBody}
-            onChange={(e) => setNewBody(e.target.value)}
-          />
-        </label>
-        <Button type="submit" className="w-fit">
-          Publish announcement
         </Button>
       </form>
     </div>
@@ -601,7 +595,7 @@ export function Admin({
 
       <div className="stack">
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-100">
-          <strong>Live Database & Storage Connected:</strong> Departments, Semesters, Subjects, Units, and PDF Materials are managed directly in Supabase. Student management actions and payment processing remain read-only until later phases.
+          <strong>Live Supabase Connected:</strong> Departments, Semesters, Subjects, Units, PDF Materials, Students, Announcements, and Audit Logs are live. Online payment processing is not yet enabled.
         </div>
 
         {toast && (
@@ -629,6 +623,12 @@ export function Admin({
           />
         ) : section === "materials" ? (
           <MaterialsAdmin onToast={showToast} />
+        ) : section === "students" ? (
+          <StudentsAdmin adminProfile={adminProfile} onToast={showToast} />
+        ) : section === "announcements" ? (
+          <AnnouncementsAdmin adminProfile={adminProfile} onToast={showToast} />
+        ) : section === "audit-logs" ? (
+          <AuditLogsAdmin />
         ) : section === "settings" ? (
           <SettingsView data={data} onToast={showToast} />
         ) : (
@@ -637,13 +637,9 @@ export function Admin({
               <div>
                 <h2>{ADMIN_SECTIONS.find((s) => s.key === section)?.label || label(table)}</h2>
                 <p className="text-sm">
-                  {table === "materials"
-                    ? "Preview interface for creating material drafts, uploading PDFs (max 4 MB), and managing pricing. Online reading is always free."
-                    : table === "profiles"
-                      ? "Sample student profile rows for frontend layout preview. No real accounts are stored."
-                      : table === "access_plans"
-                        ? "Configure pricing in paise (₹1 = 100 paise)."
-                        : `Sample ${label(table).toLowerCase()} preview table (frontend only).`}
+                  {table === "access_plans"
+                    ? "Configure pricing in paise (₹1 = 100 paise)."
+                    : `Manage ${label(table).toLowerCase()} records.`}
                 </p>
               </div>
               {!locked && !readOnly && !edit && table !== "profiles" && (
@@ -934,7 +930,7 @@ export function Admin({
                                 onClick={() =>
                                   askConfirm(
                                     `Delete ${label(table)}?`,
-                                    `This preview action would delete "${describe(r)}".`,
+                                    `Are you sure you want to delete "${describe(r)}"?`,
                                     () => runOp("delete", r.id),
                                     true,
                                   )

@@ -370,14 +370,14 @@ export async function api(
     if (page === "announcements") {
       return {
         profile: previewProfile,
-        notices: sampleAnnouncements,
+        notices: [],
       };
     }
 
     if (page === "materials" || page === "bookmarks") {
       return {
         profile: previewProfile,
-        items: filterMaterials(body, page === "bookmarks" ? "saved" : "all"),
+        items: [],
         categories: sampleCategories,
       };
     }
@@ -385,11 +385,7 @@ export async function api(
     if (page === "departments" || page === "subjects") {
       return {
         profile: previewProfile,
-        subjects: getSubjectRows(
-          body.department ? String(body.department) : undefined,
-          body.semester ? Number(body.semester) : undefined,
-          body.subject ? String(body.subject) : undefined,
-        ),
+        subjects: [],
       };
     }
 
@@ -397,7 +393,7 @@ export async function api(
     return {
       profile: previewProfile,
       subjects: [],
-      notices: sampleAnnouncements.slice(0, 3),
+      notices: [],
       recent: [],
       saved: [],
       items: [],

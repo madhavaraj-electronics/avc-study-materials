@@ -80,6 +80,38 @@ export type MaterialRow = {
   updated_at: string;
 };
 
+export type BookmarkRow = {
+  id: string;
+  user_id: string;
+  material_id: string;
+  created_at: string;
+};
+
+export type AnnouncementRow = {
+  id: string;
+  title: string;
+  body: string;
+  department_id: string | null;
+  semester_id: string | null;
+  published: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminAuditLogRow = {
+  id: string;
+  actor_id: string | null;
+  actor_email: string | null;
+  actor_name: string | null;
+  action: string;
+  target_type: string;
+  target_id: string | null;
+  target_label: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -118,6 +150,24 @@ export type Database = {
         Row: MaterialRow;
         Insert: Partial<MaterialRow> & Pick<MaterialRow, "subject_id" | "title">;
         Update: Partial<Omit<MaterialRow, "id" | "created_at">>;
+        Relationships: [];
+      };
+      bookmarks: {
+        Row: BookmarkRow;
+        Insert: Partial<BookmarkRow> & Pick<BookmarkRow, "user_id" | "material_id">;
+        Update: Partial<Omit<BookmarkRow, "id" | "created_at">>;
+        Relationships: [];
+      };
+      announcements: {
+        Row: AnnouncementRow;
+        Insert: Partial<AnnouncementRow> & Pick<AnnouncementRow, "title" | "body">;
+        Update: Partial<Omit<AnnouncementRow, "id" | "created_at">>;
+        Relationships: [];
+      };
+      admin_audit_logs: {
+        Row: AdminAuditLogRow;
+        Insert: Partial<AdminAuditLogRow> & Pick<AdminAuditLogRow, "action" | "target_type">;
+        Update: Partial<Omit<AdminAuditLogRow, "id" | "created_at">>;
         Relationships: [];
       };
     };

@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Link } from "./Link";
+import { PdfCanvasViewer } from "./PdfCanvasViewer";
 import { useAuth } from "./authContext";
 import type {
   DepartmentRow,
@@ -91,6 +92,7 @@ function PdfPreviewModal({
   url,
   loading,
   error,
+  onUrlRefreshed,
   onDownload,
   onClose,
 }: {
@@ -98,6 +100,7 @@ function PdfPreviewModal({
   url: string;
   loading: boolean;
   error: string;
+  onUrlRefreshed: (url: string) => void;
   onDownload: () => void;
   onClose: () => void;
 }) {
@@ -129,11 +132,13 @@ function PdfPreviewModal({
             {error}
           </div>
         )}
-        {!loading && !error && url && (
-          <iframe
-            src={url}
+        {!loading && !error && material.file_path && (
+          <PdfCanvasViewer
+            filePath={material.file_path}
+            signedUrl={url || null}
             title={`Preview ${material.title}`}
-            className="w-full h-[68vh] rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+            heightClass="h-[64vh]"
+            onUrlRefreshed={onUrlRefreshed}
           />
         )}
       </div>
@@ -1141,6 +1146,7 @@ export function MaterialsAdmin({
           url={previewUrl}
           loading={previewLoading}
           error={previewError}
+          onUrlRefreshed={setPreviewUrl}
           onDownload={() => void handleDownload(previewMaterial)}
           onClose={() => {
             setPreviewMaterial(null);

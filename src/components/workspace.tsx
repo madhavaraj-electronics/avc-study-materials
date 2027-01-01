@@ -9,9 +9,9 @@ import {
   ExternalLink,
   Eye,
   Lock,
-  Maximize,
 } from "lucide-react";
 import { Link } from "./Link";
+import { PdfCanvasViewer } from "./PdfCanvasViewer";
 import { type Department } from "../lib/catalog";
 import { supabase } from "../lib/supabase";
 import type { ProfileRow, SemesterRow, UnitRow } from "../lib/database.types";
@@ -34,6 +34,14 @@ import {
   recordMaterialView,
   type MaterialWithRelations,
 } from "../lib/materials";
+import {
+  describeAnnouncementScope,
+  listAnnouncements,
+  listBookmarkedMaterials,
+  listUserBookmarkIds,
+  toggleBookmark,
+  type AnnouncementWithRelations,
+} from "../lib/community";
 import { Button } from "./ui/button";
 import { api, type Row } from "./api";
 import Auth, { actions } from "./auth";
@@ -51,19 +59,25 @@ const PROTECTED_STUDENT_PAGES = new Set([
 ]);
 
 function Reader({ id }: { id: string }) {
-  const { isAdminVerified } = useAuth();
+  const { user, isAdminVerified } = useAuth();
   const [material, setMaterial] = useState<MaterialWithRelations | null>(null);
   const [pdfUrl, setPdfUrl] = useState("");
+  const [detectedPages, setDetectedPages] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
+  const [bookmarked, setBookmarked] = useState(false);
+  const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const [error, setError] = useState("");
+  const [requiresSignIn, setRequiresSignIn] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
     setError("");
+    setRequiresSignIn(false);
     setPdfUrl("");
+    setDetectedPages(null);
 
     async function load() {
       try {
@@ -80,12 +94,30 @@ function Reader({ id }: { id: string }) {
           return;
         }
 
-        const signedUrl = await createSignedPdfUrl(record.file_path, { expiresIn: 900 });
-        if (!active) return;
-        setPdfUrl(signedUrl);
+        if (!user?.id) {
+          setRequiresSignIn(true);
+          setError("Sign in with an approved student account to read this PDF online for free.");
+          return;
+        }
+
+        try {
+          const signedUrl = await createSignedPdfUrl(record.file_path, { expiresIn: 900 });
+          if (!active) return;
+          setPdfUrl(signedUrl);
+        } catch {
+          // Allow PdfCanvasViewer to attempt authenticated Storage download fallback.
+        }
 
         // Record view once on open (enforced server-side via atomic RPC).
         void recordMaterialView(record.id);
+
+        if (user?.id) {
+          listUserBookmarkIds(user.id)
+            .then((ids) => {
+              if (active) setBookmarked(ids.has(record.id));
+            })
+            .catch(() => {});
+        }
       } catch (e) {
         if (active) setError((e as Error).message || "Unable to open PDF material.");
       } finally {
@@ -97,7 +129,7 @@ function Reader({ id }: { id: string }) {
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, user?.id]);
 
   const pricePaise = Number(material?.download_price_paise || 0);
   const canDownloadFree =
@@ -150,8 +182,16 @@ function Reader({ id }: { id: string }) {
       </div>
 
       {error && (
-        <div role="alert" className="rounded-lg bg-red-900/60 border border-red-500/40 px-3 py-2 text-sm text-red-100">
-          {error}
+        <div role="alert" className="rounded-lg bg-red-900/60 border border-red-500/40 px-3 py-2.5 text-sm text-red-100 flex flex-wrap items-center justify-between gap-2">
+          <span>{error}</span>
+          {requiresSignIn && (
+            <Link
+              href={`/login?next=${encodeURIComponent(`/reader/${id}`)}`}
+              className="inline-flex items-center rounded-md bg-white text-slate-900 px-3 py-1 text-xs font-semibold hover:bg-blue-50"
+            >
+              Sign in to read
+            </Link>
+          )}
         </div>
       )}
 
@@ -166,7 +206,9 @@ function Reader({ id }: { id: string }) {
                 </span>
                 <span>· {CATEGORY_LABEL_MAP[material.category] || material.category}</span>
                 {material.unit ? <span>· Unit {material.unit.unit_number}</span> : null}
-                {material.page_count ? <span>· {material.page_count} pages</span> : null}
+                {(material.page_count || detectedPages) ? (
+                  <span>· {material.page_count || detectedPages} pages</span>
+                ) : null}
                 {material.file_size_bytes ? (
                   <span>· {formatFileSize(material.file_size_bytes)}</span>
                 ) : null}
@@ -183,19 +225,31 @@ function Reader({ id }: { id: string }) {
                   <ExternalLink size={14} /> Open in tab
                 </a>
               )}
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-9 w-9 text-white hover:text-blue-300"
-                aria-label="Toggle fullscreen"
-                onClick={() =>
-                  document.fullscreenElement
-                    ? document.exitFullscreen()
-                    : document.getElementById("reader")?.requestFullscreen?.()
-                }
-              >
-                <Maximize size={16} />
-              </Button>
+              {user?.id && (
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  disabled={bookmarkBusy}
+                  className="h-9 w-9 text-white hover:text-blue-300"
+                  aria-label={bookmarked ? "Remove bookmark" : "Bookmark material"}
+                  aria-pressed={bookmarked}
+                  onClick={async () => {
+                    if (!material || !user?.id || bookmarkBusy) return;
+                    setBookmarkBusy(true);
+                    try {
+                      const next = !bookmarked;
+                      await toggleBookmark(user.id, material.id, next);
+                      setBookmarked(next);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    } finally {
+                      setBookmarkBusy(false);
+                    }
+                  }}
+                >
+                  <Bookmark size={16} fill={bookmarked ? "currentColor" : "none"} />
+                </Button>
+              )}
               {material.file_path && canDownloadFree && (
                 <Button
                   disabled={downloading}
@@ -235,14 +289,16 @@ function Reader({ id }: { id: string }) {
         </p>
       )}
 
-      {!loading && pdfUrl && (
-        <div className="rounded-lg overflow-hidden border border-slate-700 bg-white">
-          <iframe
-            src={pdfUrl}
-            title={material?.title || "PDF Reader"}
-            className="w-full h-[76vh]"
-          />
-        </div>
+      {!loading && !requiresSignIn && material?.file_path && (
+        <PdfCanvasViewer
+          filePath={material.file_path}
+          signedUrl={pdfUrl || null}
+          title={material.title || "PDF Reader"}
+          heightClass="h-[74vh]"
+          fullscreenTargetId="reader"
+          onUrlRefreshed={(freshUrl) => setPdfUrl(freshUrl)}
+          onPageCount={(count) => setDetectedPages(count)}
+        />
       )}
 
       {showPayModal && material && (
@@ -268,17 +324,35 @@ function Reader({ id }: { id: string }) {
   );
 }
 
-function Items({ items, title }: { items: Row[]; title: string }) {
-  const [saved, setSaved] = useState<Record<string, boolean>>({});
+function Items({
+  items,
+  title,
+  bookmarkedIds,
+  onBookmarkChanged,
+}: {
+  items: Row[];
+  title: string;
+  bookmarkedIds?: Set<string>;
+  onBookmarkChanged?: (materialId: string, saved: boolean) => void;
+}) {
+  const { user } = useAuth();
+  const [savedOverrides, setSavedOverrides] = useState<Record<string, boolean>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   return (
     <div className="stack">
       <h3>{title}</h3>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-red-600">
+          {error}
+        </p>
+      )}
       {!items.length && <p>No materials here yet.</p>}
       {items.slice(0, 12).map((i) => {
         const price = Number(i.download_price_paise || 0);
+        const isSaved =
+          savedOverrides[i.id] ?? (bookmarkedIds ? bookmarkedIds.has(i.id) : Boolean(i.saved));
         return (
           <div key={i.id} className="panel row">
             <Link className="flex-1 min-w-0" href={"/reader/" + i.id}>
@@ -311,21 +385,32 @@ function Items({ items, title }: { items: Row[]; title: string }) {
               </div>
             </Link>
             <Button
-              aria-label="Bookmark"
+              aria-label={isSaved ? "Remove bookmark" : "Bookmark"}
+              title={isSaved ? "Remove bookmark" : "Save bookmark"}
               variant="ghost"
               size="icon"
-              aria-pressed={saved[i.id] ?? i.saved}
+              disabled={busyId === i.id}
+              aria-pressed={isSaved}
               onClick={async () => {
-                const on = !(saved[i.id] ?? i.saved);
+                if (!user?.id) {
+                  setError("Please log in to bookmark study materials.");
+                  return;
+                }
+                const next = !isSaved;
+                setBusyId(i.id);
+                setError("");
                 try {
-                  await api("bookmark", { id: i.id, on });
-                  setSaved({ ...saved, [i.id]: on });
+                  await toggleBookmark(user.id, i.id, next);
+                  setSavedOverrides((prev) => ({ ...prev, [i.id]: next }));
+                  onBookmarkChanged?.(i.id, next);
                 } catch (e) {
                   setError((e as Error).message);
+                } finally {
+                  setBusyId(null);
                 }
               }}
             >
-              <Bookmark fill={(saved[i.id] ?? i.saved) ? "currentColor" : "none"} />
+              <Bookmark fill={isSaved ? "currentColor" : "none"} />
             </Button>
           </div>
         );
@@ -753,6 +838,7 @@ function resolveAdminRoute(id?: string, query?: Record<string, string>) {
   }
   if (id === "materials") return { section: "materials", table: "materials" };
   if (id === "students") return { section: "students", table: "profiles" };
+  if (id === "announcements") return { section: "announcements", table: "announcements" };
   if (id === "payments") {
     return {
       section: "payments",
@@ -790,6 +876,7 @@ export default function Workspace({
   const location = useLocation();
   const navigate = useNavigate();
   const {
+    user,
     authStatus,
     profileStatus,
     accessStatus,
@@ -817,6 +904,13 @@ export default function Workspace({
   const [liveMaterials, setLiveMaterials] = useState<Row[] | null>(null);
   const [materialsLoading, setMaterialsLoading] = useState(false);
   const [materialsError, setMaterialsError] = useState("");
+  const [bookmarkIds, setBookmarkIds] = useState<Set<string>>(new Set());
+  const [liveBookmarks, setLiveBookmarks] = useState<Row[] | null>(null);
+  const [bookmarksLoading, setBookmarksLoading] = useState(false);
+  const [bookmarksError, setBookmarksError] = useState("");
+  const [liveNotices, setLiveNotices] = useState<AnnouncementWithRelations[] | null>(null);
+  const [noticesLoading, setNoticesLoading] = useState(false);
+  const [noticesError, setNoticesError] = useState("");
 
   const isAuthPage = Object.hasOwn(actions, page) || page === "verify";
   const isAdminLogin = page === "admin" && id === "login";
@@ -977,6 +1071,87 @@ export default function Workspace({
     authStatus,
     catalogVersion,
   ]);
+
+  // Load permanent bookmark IDs for authenticated user
+  useEffect(() => {
+    if (!user?.id || isAuthPage || isAdminLogin || isProtectedAdmin) {
+      setBookmarkIds(new Set());
+      return;
+    }
+    let active = true;
+    listUserBookmarkIds(user.id)
+      .then((ids) => {
+        if (active) setBookmarkIds(ids);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.id, page, isAuthPage, isAdminLogin, isProtectedAdmin]);
+
+  // Load live bookmarked study materials on /bookmarks
+  useEffect(() => {
+    if (page !== "bookmarks" || !user?.id || authStatus !== "authenticated") return;
+    let active = true;
+    setBookmarksLoading(true);
+    setBookmarksError("");
+    listBookmarkedMaterials(user.id)
+      .then((rows) => {
+        if (!active) return;
+        const mapped = rows.map((m) => ({
+          ...m,
+          code: m.subject?.subject_code || "",
+          unit_number: m.unit?.unit_number ?? null,
+          unit: m.unit?.unit_number ?? null,
+          pages: m.page_count ?? null,
+          saved: true,
+        }));
+        setLiveBookmarks(mapped);
+        setBookmarkIds(new Set(rows.map((r) => r.id)));
+      })
+      .catch((e) => {
+        if (active) {
+          setBookmarksError((e as Error).message || "Unable to load bookmarks from Supabase.");
+          setLiveBookmarks([]);
+        }
+      })
+      .finally(() => {
+        if (active) setBookmarksLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [page, user?.id, authStatus]);
+
+  // Load live targeted announcements from Supabase for /dashboard and /announcements
+  useEffect(() => {
+    if (isAuthPage || isAdminLogin || isProtectedAdmin) return;
+    if (page === "dashboard" && authStatus !== "authenticated") return;
+    if (!["dashboard", "announcements"].includes(page)) return;
+
+    let active = true;
+    setNoticesLoading(true);
+    setNoticesError("");
+    listAnnouncements({
+      publishedOnly: true,
+      limit: page === "dashboard" ? 5 : 50,
+    })
+      .then((rows) => {
+        if (active) setLiveNotices(rows);
+      })
+      .catch((e) => {
+        if (active) {
+          setNoticesError((e as Error).message || "Unable to load announcements from Supabase.");
+          setLiveNotices([]);
+        }
+      })
+      .finally(() => {
+        if (active) setNoticesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [page, isAuthPage, isAdminLogin, isProtectedAdmin, authStatus, profile?.department_id, profile?.semester_id]);
 
   useEffect(() => {
     if (isAuthPage || isAdminLogin) return;
@@ -1183,7 +1358,7 @@ export default function Workspace({
 
   if (!data) return <p role="status">Loading…</p>;
 
-  const { filters: f, items, notices, adminRoute } = data;
+  const { filters: f, items, adminRoute } = data;
 
   if (page === "admin") {
     return (
@@ -1564,17 +1739,67 @@ export default function Workspace({
         </div>
       )}
 
-      {notices && (
-        <>
+      {["dashboard", "announcements"].includes(page) && (
+        <div className="stack">
           <h3>Important announcements</h3>
-          {!notices.length && <p>No announcements yet.</p>}
-          {notices.slice(0, 12).map((n: Row) => (
-            <div key={n.id} className="panel">
-              <strong>{n.title}</strong>
-              <p className="whitespace-pre-wrap">{n.body}</p>
+          {noticesError && (
+            <div role="alert" className="panel text-sm text-red-600">
+              {noticesError}
             </div>
-          ))}
-        </>
+          )}
+          {noticesLoading ? (
+            <p role="status">Loading announcements from Supabase…</p>
+          ) : !liveNotices || !liveNotices.length ? (
+            <div className="panel">
+              <p>No announcements yet.</p>
+            </div>
+          ) : (
+            liveNotices.map((n) => (
+              <div key={n.id} className="panel stack gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong>{n.title}</strong>
+                  <span className="badge badge-blue">{describeAnnouncementScope(n)}</span>
+                </div>
+                <p className="text-sm whitespace-pre-wrap">{n.body}</p>
+                <small className="muted">
+                  {new Date(n.created_at).toLocaleString()}
+                </small>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {page === "bookmarks" && (
+        <div className="stack">
+          {bookmarksError && (
+            <div role="alert" className="panel text-sm text-red-600">
+              {bookmarksError}
+            </div>
+          )}
+          {bookmarksLoading ? (
+            <p role="status">Loading saved bookmarks from Supabase…</p>
+          ) : (
+            <Items
+              items={liveBookmarks || []}
+              title="Saved bookmarks"
+              bookmarkedIds={bookmarkIds}
+              onBookmarkChanged={(materialId, saved) => {
+                setBookmarkIds((prev) => {
+                  const next = new Set(prev);
+                  if (saved) next.add(materialId);
+                  else next.delete(materialId);
+                  return next;
+                });
+                if (!saved) {
+                  setLiveBookmarks((prev) =>
+                    prev ? prev.filter((item) => item.id !== materialId) : prev,
+                  );
+                }
+              }}
+            />
+          )}
+        </div>
       )}
 
       {["dashboard", "materials"].includes(page) && (
@@ -1590,20 +1815,26 @@ export default function Workspace({
             <Items
               items={liveMaterials || []}
               title={page === "dashboard" ? "Recently uploaded" : "Study materials"}
+              bookmarkedIds={bookmarkIds}
+              onBookmarkChanged={(materialId, saved) => {
+                setBookmarkIds((prev) => {
+                  const next = new Set(prev);
+                  if (saved) next.add(materialId);
+                  else next.delete(materialId);
+                  return next;
+                });
+              }}
             />
           )}
         </div>
       )}
 
-      {!["dashboard", "materials"].includes(page) && items && (
-        <Items items={items} title="Study materials" />
+      {!["dashboard", "materials", "bookmarks", "announcements"].includes(page) && items && (
+        <Items items={items} title="Study materials" bookmarkedIds={bookmarkIds} />
       )}
 
       {data.recent && data.recent.length > 0 && (
-        <Items title="Recently viewed" items={data.recent} />
-      )}
-      {data.saved && data.saved.length > 0 && (
-        <Items title="Bookmarks" items={data.saved} />
+        <Items title="Recently viewed" items={data.recent} bookmarkedIds={bookmarkIds} />
       )}
 
       <div className="row gap-4 text-sm font-semibold">
@@ -1612,7 +1843,7 @@ export default function Workspace({
             ← Previous
           </Link>
         )}
-        {(items?.length > 12 || notices?.length > 12) && (
+        {items?.length > 12 && (
           <Link className="accent" href={pageLink(offset + 12)}>
             Next →
           </Link>

@@ -558,6 +558,98 @@ export async function createSignedPdfUrl(
   return data.signedUrl;
 }
 
+function hasPdfMagicHeader(buffer: ArrayBuffer): boolean {
+  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 5));
+  return (
+    bytes.length === 5 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46 && // F
+    bytes[4] === 0x2d // -
+  );
+}
+
+/**
+ * Retrieves PDF bytes securely from the private 'study-materials' bucket.
+ * Tries the current signed URL first; if expired or rejected, automatically
+ * refreshes the signed URL once and falls back to an authenticated Storage download.
+ */
+export async function fetchPdfBytes(options: {
+  filePath?: string | null;
+  signedUrl?: string | null;
+  signal?: AbortSignal;
+  onUrlRefreshed?: (url: string) => void;
+}): Promise<{ data: Uint8Array; url: string }> {
+  const { filePath, signal, onUrlRefreshed } = options;
+  let activeUrl = options.signedUrl || "";
+
+  async function tryFetchUrl(url: string): Promise<ArrayBuffer> {
+    const res = await fetch(url, {
+      method: "GET",
+      credentials: "omit",
+      cache: "no-store",
+      signal,
+    });
+    if (!res.ok) {
+      const err = new Error(`PDF request failed (HTTP ${res.status}).`) as Error & {
+        status?: number;
+      };
+      err.status = res.status;
+      throw err;
+    }
+    const buf = await res.arrayBuffer();
+    if (!hasPdfMagicHeader(buf)) {
+      throw new Error("The server returned an invalid PDF response.");
+    }
+    return buf;
+  }
+
+  // 1. Try existing signed URL when available.
+  if (activeUrl) {
+    try {
+      const buf = await tryFetchUrl(activeUrl);
+      return { data: new Uint8Array(buf), url: activeUrl };
+    } catch (err) {
+      if ((err as DOMException)?.name === "AbortError") throw err;
+      if (!filePath) throw err;
+    }
+  }
+
+  // 2. Refresh signed URL once (handles missing or expired URLs seamlessly).
+  if (filePath) {
+    try {
+      const refreshedUrl = await createSignedPdfUrl(filePath, { expiresIn: 900 });
+      activeUrl = refreshedUrl;
+      onUrlRefreshed?.(refreshedUrl);
+      const buf = await tryFetchUrl(refreshedUrl);
+      return { data: new Uint8Array(buf), url: refreshedUrl };
+    } catch (err) {
+      if ((err as DOMException)?.name === "AbortError") throw err;
+    }
+
+    // 3. Final fallback: authenticated Supabase Storage download using current session.
+    const client = requireClient();
+    const { data: blob, error } = await client.storage
+      .from(MATERIALS_BUCKET)
+      .download(filePath);
+    if (error || !blob) {
+      throw new Error(
+        error?.message?.toLowerCase().includes("not found")
+          ? "Unable to access this PDF. Please sign in with an approved student account and try again."
+          : formatMaterialError(error, "open").message,
+      );
+    }
+    const buf = await blob.arrayBuffer();
+    if (!hasPdfMagicHeader(buf)) {
+      throw new Error("The downloaded file is not a valid PDF document.");
+    }
+    return { data: new Uint8Array(buf), url: activeUrl };
+  }
+
+  throw new Error("No PDF file source is available for this material.");
+}
+
 export async function recordMaterialView(materialId: string): Promise<void> {
   if (!supabase || !UUID_RE.test(materialId)) return;
   await supabase.rpc("increment_material_view", { p_material_id: materialId }).then(

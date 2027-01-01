@@ -1,0 +1,6 @@
+{
+  "name": "A.V.C. Study Materials Portal",
+  "description": "Centralized academic study materials portal for students of A.V.C. College of Engineering to browse syllabuses, lecture notes, previous-year question papers, and important questions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

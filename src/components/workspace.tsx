@@ -1,0 +1,945 @@
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import {
+  Bookmark,
+  BookOpen,
+  CheckCircle2,
+  ChevronRight,
+  Download,
+  Lock,
+  Maximize,
+  Minus,
+  Plus,
+} from "lucide-react";
+import { Link } from "./Link";
+import { type Department, semesters } from "../lib/catalog";
+import { supabase } from "../lib/supabase";
+import type { ProfileRow } from "../lib/database.types";
+import { Button } from "./ui/button";
+import { api, type Row } from "./api";
+import Auth, { actions } from "./auth";
+import { Admin } from "./admin";
+import { useAuth } from "./authContext";
+import { formatRupees, forms, label } from "../lib/forms";
+
+const PROTECTED_STUDENT_PAGES = new Set([
+  "dashboard",
+  "profile",
+  "settings",
+  "bookmarks",
+  "payments",
+  "reader",
+]);
+
+function Reader({ id }: { id: string }) {
+  const [doc, setDoc] = useState<Row>();
+  const [scale, setScale] = useState(100);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [showPayModal, setShowPayModal] = useState(false);
+
+  async function load(number?: number) {
+    setBusy(true);
+    try {
+      setDoc(await api("read", { id, number }));
+      setError("");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    api("read", { id })
+      .then(setDoc)
+      .catch((e) => setError(e.message));
+  }, [id]);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!doc || busy) return;
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "ArrowLeft" && doc.page > 1) load(doc.page - 1);
+      if (e.key === "ArrowRight" && doc.page < doc.pages) load(doc.page + 1);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  return (
+    <div id="reader" className="stack bg-slate-900 text-white p-3 sm:p-4 rounded-xl">
+      {error && (
+        <div role="alert" className="rounded-lg bg-red-900/60 border border-red-500/40 px-3 py-2 text-sm text-red-100">
+          {error}
+        </div>
+      )}
+      {doc && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-white text-lg">{doc.title}</h3>
+              <p className="text-xs text-slate-300 mt-0.5 inline-flex items-center gap-1.5">
+                <BookOpen size={13} /> Sample reader layout · {doc.watermark}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {doc.needsPayment ? (
+                <Button
+                  onClick={() => setShowPayModal(true)}
+                  className="bg-amber-500 hover:bg-amber-600 text-slate-950 h-9 px-3 text-xs"
+                >
+                  <Lock size={14} />
+                  Buy PDF Download · {formatRupees(doc.price_paise)}
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => setError("PDF storage downloads will be connected in a later phase.")}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 px-3 text-xs"
+                >
+                  <Download size={14} />
+                  Download PDF
+                </Button>
+              )}
+            </div>
+          </div>
+
+          <div className="row justify-center flex-wrap gap-2 sticky top-0 z-10 bg-slate-900/95 py-2 border-y border-slate-700">
+            <Button
+              disabled={busy || doc.page <= 1}
+              onClick={() => load(doc.page - 1)}
+              className="h-9 px-3 text-xs"
+            >
+              Prev
+            </Button>
+            <div className="row gap-1 text-sm">
+              <input
+                type="number"
+                min={1}
+                max={doc.pages}
+                aria-label="Jump to page"
+                className="w-14 rounded bg-slate-800 border border-slate-600 px-2 py-1 text-center text-white text-xs"
+                value={doc.page}
+                onChange={(e) => {
+                  const n = Number(e.target.value);
+                  if (n >= 1 && n <= doc.pages) load(n);
+                }}
+              />
+              <span className="text-slate-300">/ {doc.pages}</span>
+            </div>
+            <Button
+              disabled={busy || doc.page >= doc.pages}
+              onClick={() => load(doc.page + 1)}
+              className="h-9 px-3 text-xs"
+            >
+              Next
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-9 w-9 text-white hover:text-blue-300"
+              aria-label="Zoom out"
+              onClick={() => setScale(Math.max(50, scale - 25))}
+            >
+              <Minus size={16} />
+            </Button>
+            <button
+              type="button"
+              onClick={() => setScale(100)}
+              className="text-xs font-semibold text-slate-200 min-w-[42px]"
+            >
+              {scale}%
+            </button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-9 w-9 text-white hover:text-blue-300"
+              aria-label="Zoom in"
+              onClick={() => setScale(Math.min(200, scale + 25))}
+            >
+              <Plus size={16} />
+            </Button>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-9 w-9 text-white hover:text-blue-300"
+              aria-label="Toggle fullscreen"
+              onClick={() =>
+                document.fullscreenElement
+                  ? document.exitFullscreen()
+                  : document.getElementById("reader")?.requestFullscreen?.()
+              }
+            >
+              <Maximize size={16} />
+            </Button>
+          </div>
+
+          <progress className="w-full h-1.5" value={doc.page} max={doc.pages} />
+
+          <div
+            className="overflow-auto max-h-[78vh] select-none bg-slate-950/60 rounded-lg p-2"
+            onContextMenu={(e) => e.preventDefault()}
+          >
+            <img
+              src={doc.image}
+              draggable={false}
+              style={{ width: scale + "%", maxWidth: "none" }}
+              className="mx-auto rounded shadow-lg"
+              alt={"Preview page " + doc.page}
+            />
+          </div>
+          <p className="text-[11px] text-slate-400 text-center">
+            Document preview layout. Storage downloads will be enabled in a later phase.
+          </p>
+        </>
+      )}
+
+      {(busy || (!doc && !error)) && (
+        <p role="status" className="text-center py-6 text-slate-300">
+          Rendering preview page…
+        </p>
+      )}
+
+      {showPayModal && doc && (
+        <div className="modal-backdrop text-slate-900 dark:text-slate-100" role="dialog" aria-modal="true">
+          <div className="modal-card stack">
+            <h3>Unlock PDF Download</h3>
+            <p>
+              Online reading for <strong>{doc.title}</strong> is always free. Download pricing UI example:{" "}
+              <strong>{formatRupees(doc.price_paise)}</strong>.
+            </p>
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
+              Payment processing is not enabled in Phase 3.
+            </div>
+            <div className="row justify-end gap-2">
+              <Button variant="outline" onClick={() => setShowPayModal(false)}>
+                Close preview
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Items({ items, title }: { items: Row[]; title: string }) {
+  const [saved, setSaved] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState("");
+
+  return (
+    <div className="stack">
+      <h3>{title}</h3>
+      {error && <p role="alert">{error}</p>}
+      {!items.length && <p>No materials here yet.</p>}
+      {items.slice(0, 12).map((i) => {
+        const price = Number(i.download_price_paise || 0);
+        return (
+          <div key={i.id} className="panel row">
+            <Link className="flex-1 min-w-0" href={"/reader/" + i.id}>
+              <strong>{i.title}</strong>
+              <p className="text-sm">
+                {i.code} · {i.category} {i.unit ? " · Unit " + i.unit : ""}
+                {i.pages ? ` · ${i.pages} pages` : ""}
+              </p>
+              <div className="flex flex-wrap gap-2 mt-1 text-xs">
+                <span className="badge badge-green">Free to read</span>
+                {price > 0 && (
+                  <span className="badge badge-amber">
+                    Download {formatRupees(price)}
+                  </span>
+                )}
+                {i.last_page && (
+                  <span className="muted">Last read: Page {i.last_page}</span>
+                )}
+              </div>
+            </Link>
+            <Button
+              aria-label="Bookmark"
+              variant="ghost"
+              size="icon"
+              aria-pressed={saved[i.id] ?? i.saved}
+              onClick={async () => {
+                const on = !(saved[i.id] ?? i.saved);
+                try {
+                  await api("bookmark", { id: i.id, on });
+                  setSaved({ ...saved, [i.id]: on });
+                } catch (e) {
+                  setError((e as Error).message);
+                }
+              }}
+            >
+              <Bookmark fill={(saved[i.id] ?? i.saved) ? "currentColor" : "none"} />
+            </Button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ProfileEditor({
+  profile,
+  departments,
+  onUpdated,
+}: {
+  profile: ProfileRow;
+  departments: Department[];
+  onUpdated: (p: ProfileRow) => void;
+}) {
+  const [semesterRows, setSemesterRows] = useState<{ id: string; semester_number: number }[]>([]);
+  const [form, setForm] = useState({
+    full_name: profile.full_name || "",
+    register_number: profile.register_number || "",
+    department_id: profile.department_id || "",
+    semester_id: profile.semester_id || "",
+  });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ text: string; tone: "success" | "error" } | null>(null);
+
+  useEffect(() => {
+    setForm({
+      full_name: profile.full_name || "",
+      register_number: profile.register_number || "",
+      department_id: profile.department_id || "",
+      semester_id: profile.semester_id || "",
+    });
+  }, [profile]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    supabase
+      .from("semesters")
+      .select("id, semester_number")
+      .order("semester_number", { ascending: true })
+      .then(({ data }) => {
+        if (data) setSemesterRows(data);
+      });
+  }, []);
+
+  const currentDept = departments.find((d) => d.id === profile.department_id);
+  const currentSem = semesterRows.find((s) => s.id === profile.semester_id);
+  const accountBadge = profile.suspended
+    ? { label: "Suspended", cls: "badge-red" }
+    : profile.approved
+      ? { label: "Active", cls: "badge-green" }
+      : { label: "Pending approval", cls: "badge-amber" };
+
+  return (
+    <form
+      className="panel stack max-w-xl"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!supabase) {
+          setMsg({ text: "Supabase is not configured.", tone: "error" });
+          return;
+        }
+        const trimmedName = form.full_name.trim();
+        const trimmedReg = form.register_number.trim().toUpperCase();
+        if (trimmedName.length < 2) {
+          setMsg({ text: "Full name must be at least 2 characters.", tone: "error" });
+          return;
+        }
+        if (trimmedReg && !/^[A-Za-z0-9\-]{4,32}$/.test(trimmedReg)) {
+          setMsg({
+            text: "Register number must be 4–32 letters, numbers, or hyphens.",
+            tone: "error",
+          });
+          return;
+        }
+
+        setBusy(true);
+        setMsg(null);
+        try {
+          // Only update permitted personal fields — role/approved/suspended/email are protected.
+          const { data, error } = await supabase
+            .from("profiles")
+            .update({
+              full_name: trimmedName,
+              register_number: trimmedReg || null,
+              department_id: form.department_id || null,
+              semester_id: form.semester_id || null,
+            })
+            .eq("id", profile.id)
+            .select("*")
+            .single();
+
+          if (error) {
+            if (error.code === "23505") {
+              setMsg({
+                text: "That register number is already linked to another student profile.",
+                tone: "error",
+              });
+            } else {
+              setMsg({ text: error.message || "Unable to update profile.", tone: "error" });
+            }
+            return;
+          }
+
+          onUpdated(data);
+          setMsg({ text: "Profile updated successfully.", tone: "success" });
+        } catch (err) {
+          setMsg({ text: (err as Error).message, tone: "error" });
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 pb-3">
+        <div className="text-sm">
+          Email: <strong>{profile.email}</strong>
+          <p className="text-xs mt-1">
+            {currentDept ? `${currentDept.code} — ${currentDept.name}` : "Department not set"}
+            {" · "}
+            {currentSem ? `Semester ${currentSem.semester_number}` : "Semester not set"}
+          </p>
+        </div>
+        <span className={`badge ${accountBadge.cls}`}>{accountBadge.label}</span>
+      </div>
+
+      <label>
+        Full name
+        <input
+          className="field"
+          required
+          minLength={2}
+          maxLength={120}
+          placeholder="Enter full name"
+          value={form.full_name}
+          onChange={(e) => setForm({ ...form, full_name: e.target.value })}
+        />
+      </label>
+
+      <label>
+        Register number <small className="font-normal">(optional)</small>
+        <input
+          className="field"
+          pattern="[A-Za-z0-9\-]{4,32}"
+          placeholder="e.g. 820321104001"
+          value={form.register_number}
+          onChange={(e) =>
+            setForm({ ...form, register_number: e.target.value.toUpperCase() })
+          }
+        />
+      </label>
+
+      <label>
+        Department <small className="font-normal">(optional)</small>
+        <select
+          className="field"
+          value={form.department_id}
+          onChange={(e) => setForm({ ...form, department_id: e.target.value })}
+        >
+          <option value="">Not set</option>
+          {departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.code} — {d.name}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <label>
+        Semester <small className="font-normal">(optional)</small>
+        <select
+          className="field"
+          value={form.semester_id}
+          onChange={(e) => setForm({ ...form, semester_id: e.target.value })}
+        >
+          <option value="">Not set</option>
+          {semesterRows.map((s) => (
+            <option key={s.id} value={s.id}>
+              Semester {s.semester_number}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      {msg && (
+        <p
+          role={msg.tone === "error" ? "alert" : "status"}
+          className={msg.tone === "error" ? "text-red-600 text-sm" : "text-emerald-600 text-sm"}
+        >
+          {msg.text}
+        </p>
+      )}
+
+      <Button type="submit" disabled={busy} className="w-fit">
+        {busy ? "Saving…" : "Save profile"}
+      </Button>
+    </form>
+  );
+}
+
+function resolveAdminRoute(id?: string, query?: Record<string, string>) {
+  const tab = query?.tab;
+  if (!id || id === "dashboard") return { section: "dashboard", table: "dashboard" };
+  if (id === "departments") {
+    return {
+      section: "departments",
+      table:
+        tab && ["departments", "semesters", "regulations", "material_categories"].includes(tab)
+          ? tab
+          : "departments",
+    };
+  }
+  if (id === "subjects") {
+    return {
+      section: "subjects",
+      table: tab && ["subjects", "subject_offerings"].includes(tab) ? tab : "subjects",
+    };
+  }
+  if (id === "materials") return { section: "materials", table: "materials" };
+  if (id === "students") return { section: "students", table: "profiles" };
+  if (id === "payments") {
+    return {
+      section: "payments",
+      table:
+        tab && ["orders", "payment_transactions", "access_plans", "entitlements"].includes(tab)
+          ? tab
+          : "orders",
+    };
+  }
+  if (id === "settings") return { section: "settings", table: "settings" };
+  if (id === "audit-logs") {
+    return {
+      section: "audit-logs",
+      table:
+        tab && ["admin_audit_logs", "access_logs"].includes(tab) ? tab : "admin_audit_logs",
+    };
+  }
+  if (Object.hasOwn(forms, id)) {
+    return { section: id, table: id };
+  }
+  return { section: "dashboard", table: "dashboard" };
+}
+
+export default function Workspace({
+  path,
+  departments,
+}: {
+  path: string[];
+  departments: Department[];
+}) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const {
+    authStatus,
+    profileStatus,
+    accessStatus,
+    profile,
+    profileError,
+    refreshProfile,
+    setProfileDirect,
+    signOut,
+  } = useAuth();
+
+  const [page, id, semester] = path;
+  const [data, setData] = useState<Row>();
+  const [error, setError] = useState("");
+
+  const isAuthPage = Object.hasOwn(actions, page) || page === "verify";
+  const isAdminLogin = page === "admin" && id === "login";
+  const isProtectedStudent = PROTECTED_STUDENT_PAGES.has(page);
+
+  useEffect(() => {
+    if (isAuthPage || isAdminLogin) return;
+    if (isProtectedStudent && authStatus !== "authenticated") return;
+    const query = Object.fromEntries(new URLSearchParams(location.search));
+    const adminRoute = page === "admin" ? resolveAdminRoute(id, query) : null;
+    const filters = {
+      ...query,
+      ...(page === "departments"
+        ? { department: id, semester }
+        : page === "subjects"
+          ? { subject: id }
+          : {}),
+    };
+    api("workspace", {
+      ...filters,
+      page,
+      ...(adminRoute ? { section: adminRoute.section, table: adminRoute.table } : {}),
+    })
+      .then((r) => {
+        setError("");
+        setData({ ...r, filters, adminRoute });
+      })
+      .catch((e) => setError(e.message));
+  }, [page, id, semester, location.search, isAuthPage, isAdminLogin, isProtectedStudent, authStatus]);
+
+  if (isAdminLogin) {
+    return <Auth page="login" adminMode departments={departments} />;
+  }
+
+  if (isAuthPage) {
+    return <Auth page={page} departments={departments} />;
+  }
+
+  const logoutButton = (
+    <Button
+      variant="outline"
+      className="h-9 px-3 text-xs"
+      onClick={async () => {
+        await signOut();
+        navigate("/", { replace: true });
+      }}
+    >
+      Log out
+    </Button>
+  );
+
+  // Wait for auth initialization before evaluating protected student routes (prevents redirect loops)
+  if (isProtectedStudent && authStatus === "loading") {
+    return <p role="status">Checking session…</p>;
+  }
+
+  if (isProtectedStudent && authStatus === "unauthenticated") {
+    return (
+      <>
+        <p className="text-center mb-4">
+          Log in with your student account to access {label(page).toLowerCase()}.
+        </p>
+        <Auth page="login" departments={departments} />
+      </>
+    );
+  }
+
+  if (isProtectedStudent && profileStatus === "loading") {
+    return <p role="status">Loading student profile…</p>;
+  }
+
+  if (isProtectedStudent && (profileStatus === "error" || profileStatus === "missing")) {
+    return (
+      <div role="alert" className="panel stack max-w-lg mx-auto">
+        <h2>Unable to load student profile</h2>
+        <p className="text-sm text-red-600">
+          {profileError || "Your student profile could not be retrieved from Supabase."}
+        </p>
+        <div className="row flex-wrap gap-2">
+          <Button onClick={() => void refreshProfile()}>Retry</Button>
+          {logoutButton}
+        </div>
+      </div>
+    );
+  }
+
+  if (isProtectedStudent && accessStatus === "suspended") {
+    return (
+      <div className="panel stack max-w-md mx-auto">
+        <h2>Account suspended</h2>
+        <p>Your account has been suspended. Please contact an administrator.</p>
+        {logoutButton}
+      </div>
+    );
+  }
+
+  if (isProtectedStudent && accessStatus === "pending_approval") {
+    return (
+      <div className="panel stack max-w-md mx-auto">
+        <h2>Account pending approval</h2>
+        <p>
+          Your student account has been created and is awaiting administrator approval before accessing protected study materials.
+        </p>
+        <div className="row flex-wrap gap-2">
+          <Button variant="outline" onClick={() => void refreshProfile()}>
+            Check approval status
+          </Button>
+          {logoutButton}
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div role="alert" className="panel stack max-w-lg mx-auto">
+        <p className="text-red-600">{error}</p>
+        <div className="row gap-2">
+          <Link href="/" className="accent text-sm font-semibold">
+            Back to Home
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!data) return <p role="status">Loading…</p>;
+
+  const { filters: f, subjects, items, notices, adminRoute } = data;
+
+  if (page === "admin") {
+    return (
+      <div className="stack">
+        <Admin
+          section={adminRoute?.section || "dashboard"}
+          table={adminRoute?.table || "dashboard"}
+          data={data}
+          offset={Number(f.offset || 0)}
+        />
+      </div>
+    );
+  }
+
+  if (page === "reader") return <Reader id={id} />;
+
+  const offset = Number(f.offset || 0);
+  const dep = departments.find(
+    (d) => d.id === (f.department || profile?.department_id),
+  );
+  const pageLink = (n: number) =>
+    "?" + new URLSearchParams({ ...f, offset: String(n) });
+
+  return (
+    <div className="stack">
+      <div className="row flex-wrap">
+        <Link href="/dashboard">Dashboard</Link>
+        <Link href="/materials">All materials</Link>
+        <Link href="/profile">Profile</Link>
+        <Link href="/settings">Settings</Link>
+        <Link href="/payments">Payments</Link>
+        {profile?.role === "admin" && (
+          <Link className="accent font-semibold" href="/admin/dashboard">
+            Admin Portal
+          </Link>
+        )}
+        {authStatus === "authenticated" && logoutButton}
+      </div>
+
+      <h2>
+        {page === "dashboard"
+          ? "Welcome, " + (profile?.full_name || profile?.email || "Student")
+          : page === "departments"
+            ? (dep?.code || "Department") + " · Semester " + semester
+            : label(page)}
+      </h2>
+
+      {page === "dashboard" && (
+        <p>
+          {dep?.name ? `${dep.name}` : "All departments"}
+          {profile?.register_number ? ` · ${profile.register_number}` : ""}
+          {" · Online reading is free for all study materials"}
+        </p>
+      )}
+
+      {page === "profile" && profile && (
+        <ProfileEditor
+          profile={profile}
+          departments={departments}
+          onUpdated={setProfileDirect}
+        />
+      )}
+
+      {page === "settings" && (
+        <div className="panel stack max-w-xl">
+          <Link href="/forgot" className="accent font-semibold">
+            Reset password by email
+          </Link>
+          <p>
+            Use the theme switch in the header to save your light/dark display preference.
+          </p>
+        </div>
+      )}
+
+      {data.entitlements && data.entitlements.length > 0 && (
+        <div className="stack">
+          <h3>Purchased Download Entitlements</h3>
+          {data.entitlements.map((e: Row) => (
+            <div key={e.id} className="panel row justify-between">
+              <div>
+                <strong>{e.materials?.title || e.access_plans?.name || "Download Access"}</strong>
+                <p className="text-xs">
+                  {e.expires_at ? `Valid until ${new Date(e.expires_at).toLocaleDateString()}` : "Lifetime download access"}
+                </p>
+              </div>
+              <span className="badge badge-green">
+                <CheckCircle2 size={13} /> Unlocked
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {data.orders &&
+        (!data.orders.length ? (
+          <p>No payment history yet. Online reading is always free.</p>
+        ) : (
+          <div className="stack">
+            <h3>Order History</h3>
+            {data.orders.map((o: Row) => (
+              <div key={o.id} className="panel">
+                <div className="row justify-between flex-wrap">
+                  <strong>{o.materials?.title || o.access_plans?.name || "Order"}</strong>
+                  <span
+                    className={
+                      "badge " +
+                      (o.status === "paid"
+                        ? "badge-green"
+                        : o.status === "failed"
+                          ? "badge-red"
+                          : "badge-amber")
+                    }
+                  >
+                    {o.status}
+                  </span>
+                </div>
+                <p className="text-sm mt-1">
+                  {formatRupees(o.amount_paise)} · {new Date(o.created_at).toLocaleString()}
+                </p>
+              </div>
+            ))}
+          </div>
+        ))}
+
+      {["dashboard", "materials", "bookmarks"].includes(page) && (
+        <form
+          className="grid sm:grid-cols-3 gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const fd = new FormData(e.currentTarget);
+            const params = new URLSearchParams();
+            fd.forEach((value, key) => {
+              const v = String(value).trim();
+              if (v) params.set(key, v);
+            });
+            const target = page === "bookmarks" ? "/bookmarks" : "/materials";
+            navigate(target + (params.toString() ? "?" + params.toString() : ""));
+          }}
+        >
+          <input
+            className="field"
+            aria-label="Search"
+            name="q"
+            defaultValue={f.q}
+            placeholder="Search subjects or materials"
+          />
+          {data.categories && (
+            <>
+              {(
+                [
+                  ["department", departments],
+                  ["semester", semesters.map((s) => ({ id: s, name: "Semester " + s }))],
+                  ["category", data.categories],
+                ] as [string, Row[]][]
+              ).map(([k, list]) => (
+                <select
+                  key={k}
+                  className="field"
+                  aria-label={label(k)}
+                  name={k}
+                  defaultValue={f[k] || ""}
+                >
+                  <option value="">All {k}s</option>
+                  {list.map((v: Row) => (
+                    <option key={v.id} value={v.id}>
+                      {v.name}
+                    </option>
+                  ))}
+                </select>
+              ))}
+              <input
+                className="field"
+                type="number"
+                min="1"
+                name="unit"
+                aria-label="Unit"
+                placeholder="Unit"
+                defaultValue={f.unit}
+              />
+              <select
+                className="field"
+                name="sort"
+                aria-label="Sort"
+                defaultValue={f.sort || "latest"}
+              >
+                <option value="latest">Newest first</option>
+                <option value="title">Title A–Z</option>
+              </select>
+              {f.subject && <input type="hidden" name="subject" value={f.subject} />}
+            </>
+          )}
+          <Button type="submit">Search</Button>
+        </form>
+      )}
+
+      {subjects &&
+        (!subjects.length ? (
+          <p>No subjects have been assigned yet.</p>
+        ) : page === "subjects" && id ? (
+          <>
+            <h3>
+              {subjects[0].name} · {subjects[0].code}
+            </h3>
+            <p>
+              {subjects[0].regulation} · {subjects[0].description}
+            </p>
+            <div className="gridcards">
+              {Array.from({ length: subjects[0].units + 1 }, (_, i) => (
+                <Link
+                  className="card"
+                  href={"/materials?subject=" + id + (i ? "&unit=" + i : "")}
+                  key={i}
+                >
+                  {i ? "Unit " + i : "All resources"}
+                  <ChevronRight />
+                </Link>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="gridcards">
+            {subjects.map((s: Row) => (
+              <Link className="card" key={s.id} href={"/subjects/" + s.id}>
+                <div>
+                  <h3>{s.name}</h3>
+                  <p>
+                    {s.code} · {s.regulation}
+                  </p>
+                </div>
+                <ChevronRight />
+              </Link>
+            ))}
+          </div>
+        ))}
+
+      {notices && (
+        <>
+          <h3>Important announcements</h3>
+          {!notices.length && <p>No announcements yet.</p>}
+          {notices.slice(0, 12).map((n: Row) => (
+            <div key={n.id} className="panel">
+              <strong>{n.title}</strong>
+              <p className="whitespace-pre-wrap">{n.body}</p>
+            </div>
+          ))}
+        </>
+      )}
+
+      {items && (
+        <Items
+          items={items}
+          title={page === "dashboard" ? "Recently uploaded" : "Study materials"}
+        />
+      )}
+
+      {data.recent && (
+        <>
+          <Items title="Recently viewed" items={data.recent} />
+          <Items title="Bookmarks" items={data.saved} />
+        </>
+      )}
+
+      <div className="row gap-4 text-sm font-semibold">
+        {offset > 0 && (
+          <Link className="accent" href={pageLink(offset - 12)}>
+            ← Previous
+          </Link>
+        )}
+        {(items?.length > 12 || notices?.length > 12) && (
+          <Link className="accent" href={pageLink(offset + 12)}>
+            Next →
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -12,9 +12,17 @@ import {
   Plus,
 } from "lucide-react";
 import { Link } from "./Link";
-import { type Department, semesters } from "../lib/catalog";
+import { type Department } from "../lib/catalog";
 import { supabase } from "../lib/supabase";
-import type { ProfileRow } from "../lib/database.types";
+import type { ProfileRow, SemesterRow, UnitRow } from "../lib/database.types";
+import {
+  getSubjectWithUnits,
+  listSemesters,
+  listSubjects,
+  listUnits,
+  type SubjectWithRelations,
+  type UnitWithRelations,
+} from "../lib/academics";
 import { Button } from "./ui/button";
 import { api, type Row } from "./api";
 import Auth, { actions } from "./auth";
@@ -471,22 +479,228 @@ function ProfileEditor({
   );
 }
 
+function AcademicExplorer({
+  departments,
+  semesters,
+  defaultDepartmentId,
+  defaultSemesterId,
+}: {
+  departments: Department[];
+  semesters: SemesterRow[];
+  defaultDepartmentId?: string | null;
+  defaultSemesterId?: string | null;
+}) {
+  const navigate = useNavigate();
+  const [deptId, setDeptId] = useState(defaultDepartmentId || "");
+  const [semId, setSemId] = useState(defaultSemesterId || "");
+  const [subjectId, setSubjectId] = useState("");
+  const [unitId, setUnitId] = useState("");
+
+  const [subjectOpts, setSubjectOpts] = useState<SubjectWithRelations[]>([]);
+  const [unitOpts, setUnitOpts] = useState<UnitWithRelations[]>([]);
+  const [loadingSubjects, setLoadingSubjects] = useState(false);
+  const [loadingUnits, setLoadingUnits] = useState(false);
+
+  useEffect(() => {
+    if (!deptId && !semId) {
+      setSubjectOpts([]);
+      return;
+    }
+    let active = true;
+    setLoadingSubjects(true);
+    listSubjects({
+      departmentId: deptId || undefined,
+      semesterId: semId || undefined,
+    })
+      .then((rows) => {
+        if (active) setSubjectOpts(rows);
+      })
+      .catch(() => {
+        if (active) setSubjectOpts([]);
+      })
+      .finally(() => {
+        if (active) setLoadingSubjects(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [deptId, semId]);
+
+  useEffect(() => {
+    if (!subjectId) {
+      setUnitOpts([]);
+      return;
+    }
+    let active = true;
+    setLoadingUnits(true);
+    listUnits({ subjectId })
+      .then((rows) => {
+        if (active) setUnitOpts(rows);
+      })
+      .catch(() => {
+        if (active) setUnitOpts([]);
+      })
+      .finally(() => {
+        if (active) setLoadingUnits(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [subjectId]);
+
+  const selectedSem = semesters.find((s) => s.id === semId);
+  const selectedUnit = unitOpts.find((u) => u.id === unitId);
+
+  function handleBrowse() {
+    if (subjectId && selectedUnit) {
+      navigate(`/materials?subject=${subjectId}&unit=${selectedUnit.unit_number}`);
+      return;
+    }
+    if (subjectId) {
+      navigate(`/subjects/${subjectId}`);
+      return;
+    }
+    if (deptId && selectedSem) {
+      navigate(`/departments/${deptId}/${selectedSem.semester_number}`);
+      return;
+    }
+    if (deptId) {
+      navigate(`/departments/${deptId}`);
+      return;
+    }
+    navigate("/departments");
+  }
+
+  return (
+    <div className="panel stack gap-3">
+      <div>
+        <h3>Browse academic hierarchy</h3>
+        <p className="text-sm">Department → Semester → Subject → Unit</p>
+      </div>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <select
+          className="field"
+          aria-label="Select department"
+          value={deptId}
+          onChange={(e) => {
+            setDeptId(e.target.value);
+            setSemId("");
+            setSubjectId("");
+            setUnitId("");
+          }}
+        >
+          <option value="">Select department…</option>
+          {departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.code} — {d.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="field"
+          aria-label="Select semester"
+          value={semId}
+          disabled={!semesters.length}
+          onChange={(e) => {
+            setSemId(e.target.value);
+            setSubjectId("");
+            setUnitId("");
+          }}
+        >
+          <option value="">Select semester…</option>
+          {semesters.map((s) => (
+            <option key={s.id} value={s.id}>
+              Semester {s.semester_number}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="field"
+          aria-label="Select subject"
+          value={subjectId}
+          disabled={loadingSubjects || (!deptId && !semId) || !subjectOpts.length}
+          onChange={(e) => {
+            setSubjectId(e.target.value);
+            setUnitId("");
+          }}
+        >
+          <option value="">
+            {loadingSubjects
+              ? "Loading subjects…"
+              : !deptId && !semId
+                ? "Choose dept or sem first"
+                : subjectOpts.length
+                  ? "Select subject…"
+                  : "No subjects found"}
+          </option>
+          {subjectOpts.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.subject_code} · {s.subject_name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="field"
+          aria-label="Select unit"
+          value={unitId}
+          disabled={loadingUnits || !subjectId || !unitOpts.length}
+          onChange={(e) => setUnitId(e.target.value)}
+        >
+          <option value="">
+            {loadingUnits
+              ? "Loading units…"
+              : !subjectId
+                ? "Choose subject first"
+                : unitOpts.length
+                  ? "All units"
+                  : "No units added"}
+          </option>
+          {unitOpts.map((u) => (
+            <option key={u.id} value={u.id}>
+              Unit {u.unit_number}: {u.unit_name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="row flex-wrap gap-2">
+        <Button type="button" onClick={handleBrowse}>
+          Open Selection
+        </Button>
+        {(deptId || semId || subjectId || unitId) && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setDeptId("");
+              setSemId("");
+              setSubjectId("");
+              setUnitId("");
+            }}
+          >
+            Clear
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function resolveAdminRoute(id?: string, query?: Record<string, string>) {
   const tab = query?.tab;
   if (!id || id === "dashboard") return { section: "dashboard", table: "dashboard" };
   if (id === "departments") {
     return {
       section: "departments",
-      table:
-        tab && ["departments", "semesters", "regulations", "material_categories"].includes(tab)
-          ? tab
-          : "departments",
+      table: tab === "semesters" ? "semesters" : "departments",
     };
   }
   if (id === "subjects") {
     return {
       section: "subjects",
-      table: tab && ["subjects", "subject_offerings"].includes(tab) ? tab : "subjects",
+      table: tab === "units" ? "units" : "subjects",
     };
   }
   if (id === "materials") return { section: "materials", table: "materials" };
@@ -517,9 +731,13 @@ function resolveAdminRoute(id?: string, query?: Record<string, string>) {
 export default function Workspace({
   path,
   departments,
+  catalogVersion = 0,
+  onCatalogChange,
 }: {
   path: string[];
   departments: Department[];
+  catalogVersion?: number;
+  onCatalogChange?: () => void;
 }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -540,11 +758,34 @@ export default function Workspace({
   const [page, id, semester] = path;
   const [data, setData] = useState<Row>();
   const [error, setError] = useState("");
+  const [semesterRows, setSemesterRows] = useState<SemesterRow[]>([]);
+  const [liveSubjects, setLiveSubjects] = useState<SubjectWithRelations[] | null>(null);
+  const [liveSubjectDetail, setLiveSubjectDetail] = useState<{
+    subject: SubjectWithRelations | null;
+    units: UnitRow[];
+  } | null>(null);
+  const [academicLoading, setAcademicLoading] = useState(false);
+  const [academicError, setAcademicError] = useState("");
 
   const isAuthPage = Object.hasOwn(actions, page) || page === "verify";
   const isAdminLogin = page === "admin" && id === "login";
   const isProtectedAdmin = page === "admin" && !isAdminLogin;
   const isProtectedStudent = PROTECTED_STUDENT_PAGES.has(page);
+
+  // Load live semesters for dropdowns & student dashboard labels
+  useEffect(() => {
+    let active = true;
+    listSemesters()
+      .then((rows) => {
+        if (active) setSemesterRows(rows);
+      })
+      .catch(() => {
+        // Leave empty if unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, [catalogVersion]);
 
   // Redirect unauthenticated visitors from protected /admin/* routes to /admin/login
   useEffect(() => {
@@ -552,6 +793,81 @@ export default function Workspace({
       navigate("/admin/login", { replace: true });
     }
   }, [isProtectedAdmin, authStatus, navigate]);
+
+  // Fetch live academic hierarchy from Supabase for student Dashboard, Departments→Semester, and Subject→Units
+  useEffect(() => {
+    if (isAuthPage || isAdminLogin || isProtectedAdmin) return;
+    if (page === "dashboard" && authStatus !== "authenticated") return;
+    if (!["dashboard", "departments", "subjects"].includes(page)) return;
+
+    let active = true;
+    setAcademicLoading(true);
+    setAcademicError("");
+
+    const task = async () => {
+      if (page === "subjects" && id) {
+        const detail = await getSubjectWithUnits(id);
+        if (!active) return;
+        setLiveSubjectDetail(detail);
+        setLiveSubjects(detail.subject ? [detail.subject] : []);
+        return;
+      }
+
+      if (page === "departments" && id && semester) {
+        const rows = await listSubjects({
+          departmentId: id,
+          semesterNumber: Number(semester),
+        });
+        if (!active) return;
+        setLiveSubjects(rows);
+        setLiveSubjectDetail(null);
+        return;
+      }
+
+      if (page === "dashboard") {
+        // Show subjects matching the student's profile department/semester first;
+        // if neither is set, list all available live subjects.
+        const rows = await listSubjects({
+          departmentId: profile?.department_id || undefined,
+          semesterId: profile?.semester_id || undefined,
+        });
+        if (!active) return;
+        setLiveSubjects(rows);
+        setLiveSubjectDetail(null);
+        return;
+      }
+
+      const rows = await listSubjects();
+      if (!active) return;
+      setLiveSubjects(rows);
+      setLiveSubjectDetail(null);
+    };
+
+    task()
+      .catch((e) => {
+        if (active) {
+          setAcademicError((e as Error).message || "Unable to load academic content from Supabase.");
+        }
+      })
+      .finally(() => {
+        if (active) setAcademicLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    page,
+    id,
+    semester,
+    isAuthPage,
+    isAdminLogin,
+    isProtectedAdmin,
+    authStatus,
+    profile?.department_id,
+    profile?.semester_id,
+    catalogVersion,
+  ]);
 
   useEffect(() => {
     if (isAuthPage || isAdminLogin) return;
@@ -758,7 +1074,7 @@ export default function Workspace({
 
   if (!data) return <p role="status">Loading…</p>;
 
-  const { filters: f, subjects, items, notices, adminRoute } = data;
+  const { filters: f, items, notices, adminRoute } = data;
 
   if (page === "admin") {
     return (
@@ -769,6 +1085,7 @@ export default function Workspace({
           data={data}
           offset={Number(f.offset || 0)}
           adminProfile={profile}
+          onCatalogChange={onCatalogChange}
         />
       </div>
     );
@@ -780,6 +1097,7 @@ export default function Workspace({
   const dep = departments.find(
     (d) => d.id === (f.department || profile?.department_id),
   );
+  const studentSem = semesterRows.find((s) => s.id === profile?.semester_id);
   const pageLink = (n: number) =>
     "?" + new URLSearchParams({ ...f, offset: String(n) });
 
@@ -804,14 +1122,17 @@ export default function Workspace({
           ? "Welcome, " + (profile?.full_name || profile?.email || "Student")
           : page === "departments"
             ? (dep?.code || "Department") + " · Semester " + semester
-            : label(page)}
+            : page === "subjects" && liveSubjectDetail?.subject
+              ? `${liveSubjectDetail.subject.subject_code} · ${liveSubjectDetail.subject.subject_name}`
+              : label(page)}
       </h2>
 
       {page === "dashboard" && (
         <p>
           {dep?.name ? `${dep.name}` : "All departments"}
+          {studentSem ? ` · Semester ${studentSem.semester_number}` : ""}
           {profile?.register_number ? ` · ${profile.register_number}` : ""}
-          {" · Online reading is free for all study materials"}
+          {" · Browse departments, semesters, subjects, and units live"}
         </p>
       )}
 
@@ -911,7 +1232,13 @@ export default function Workspace({
               {(
                 [
                   ["department", departments],
-                  ["semester", semesters.map((s) => ({ id: s, name: "Semester " + s }))],
+                  [
+                    "semester",
+                    semesterRows.map((s) => ({
+                      id: s.semester_number,
+                      name: "Semester " + s.semester_number,
+                    })),
+                  ],
                   ["category", data.categories],
                 ] as [string, Row[]][]
               ).map(([k, list]) => (
@@ -955,45 +1282,178 @@ export default function Workspace({
         </form>
       )}
 
-      {subjects &&
-        (!subjects.length ? (
-          <p>No subjects have been assigned yet.</p>
-        ) : page === "subjects" && id ? (
-          <>
-            <h3>
-              {subjects[0].name} · {subjects[0].code}
-            </h3>
-            <p>
-              {subjects[0].regulation} · {subjects[0].description}
-            </p>
-            <div className="gridcards">
-              {Array.from({ length: subjects[0].units + 1 }, (_, i) => (
-                <Link
-                  className="card"
-                  href={"/materials?subject=" + id + (i ? "&unit=" + i : "")}
-                  key={i}
-                >
-                  {i ? "Unit " + i : "All resources"}
-                  <ChevronRight />
-                </Link>
-              ))}
+      {page === "dashboard" && (
+        <AcademicExplorer
+          departments={departments}
+          semesters={semesterRows}
+          defaultDepartmentId={profile?.department_id}
+          defaultSemesterId={profile?.semester_id}
+        />
+      )}
+
+      {page === "departments" && id && semester && (
+        <div className="row flex-wrap gap-1.5 text-sm">
+          <Link className="accent" href="/departments">Departments</Link>
+          <span className="muted">/</span>
+          <Link className="accent" href={`/departments/${id}`}>{dep?.code || "Department"}</Link>
+          <span className="muted">/</span>
+          <span>Semester {semester}</span>
+        </div>
+      )}
+
+      {["dashboard", "departments", "subjects"].includes(page) && (
+        <div className="stack">
+          {academicError && (
+            <div role="alert" className="panel text-sm text-red-600">
+              {academicError}
             </div>
-          </>
-        ) : (
-          <div className="gridcards">
-            {subjects.map((s: Row) => (
-              <Link className="card" key={s.id} href={"/subjects/" + s.id}>
-                <div>
-                  <h3>{s.name}</h3>
+          )}
+
+          {academicLoading ? (
+            <p role="status">Loading academic content from Supabase…</p>
+          ) : page === "subjects" && id ? (
+            !liveSubjectDetail?.subject ? (
+              <div className="panel stack">
+                <p>Subject not found in the database.</p>
+                <Link className="accent text-sm font-semibold" href="/departments">
+                  ← Browse departments
+                </Link>
+              </div>
+            ) : (
+              <>
+                <div className="row flex-wrap gap-1.5 text-sm">
+                  <Link className="accent" href="/departments">Departments</Link>
+                  {liveSubjectDetail.subject.department && (
+                    <>
+                      <span className="muted">/</span>
+                      <Link
+                        className="accent"
+                        href={`/departments/${liveSubjectDetail.subject.department.id}`}
+                      >
+                        {liveSubjectDetail.subject.department.code}
+                      </Link>
+                    </>
+                  )}
+                  {liveSubjectDetail.subject.department &&
+                    liveSubjectDetail.subject.semester && (
+                      <>
+                        <span className="muted">/</span>
+                        <Link
+                          className="accent"
+                          href={`/departments/${liveSubjectDetail.subject.department.id}/${liveSubjectDetail.subject.semester.semester_number}`}
+                        >
+                          Semester {liveSubjectDetail.subject.semester.semester_number}
+                        </Link>
+                      </>
+                    )}
+                  <span className="muted">/</span>
+                  <span>{liveSubjectDetail.subject.subject_code}</span>
+                </div>
+
+                <div className="panel stack gap-1">
+                  <h3>
+                    {liveSubjectDetail.subject.subject_code} ·{" "}
+                    {liveSubjectDetail.subject.subject_name}
+                  </h3>
+                  <p className="text-sm">
+                    {liveSubjectDetail.subject.regulation}
+                    {liveSubjectDetail.subject.department
+                      ? ` · ${liveSubjectDetail.subject.department.name}`
+                      : ""}
+                    {liveSubjectDetail.subject.semester
+                      ? ` · Semester ${liveSubjectDetail.subject.semester.semester_number}`
+                      : ""}
+                  </p>
+                  {liveSubjectDetail.subject.description && (
+                    <p className="text-sm mt-1">{liveSubjectDetail.subject.description}</p>
+                  )}
+                </div>
+
+                <h3>Units ({liveSubjectDetail.units.length})</h3>
+                {!liveSubjectDetail.units.length ? (
+                  <div className="panel">
+                    <p>No units have been added for this subject yet.</p>
+                  </div>
+                ) : (
+                  <div className="gridcards">
+                    <Link
+                      className="card"
+                      href={`/materials?subject=${liveSubjectDetail.subject.id}`}
+                    >
+                      <div>
+                        <h3>All resources</h3>
+                        <p>View materials across all units</p>
+                      </div>
+                      <ChevronRight />
+                    </Link>
+                    {liveSubjectDetail.units.map((u) => (
+                      <Link
+                        className="card"
+                        href={`/materials?subject=${liveSubjectDetail.subject!.id}&unit=${u.unit_number}`}
+                        key={u.id}
+                      >
+                        <div>
+                          <h3>Unit {u.unit_number}</h3>
+                          <p>{u.unit_name}</p>
+                          {u.description && (
+                            <p className="text-xs muted mt-1">{u.description}</p>
+                          )}
+                        </div>
+                        <ChevronRight />
+                      </Link>
+                    ))}
+                  </div>
+                )}
+              </>
+            )
+          ) : (
+            <>
+              {page === "dashboard" && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3>
+                    {profile?.department_id || profile?.semester_id
+                      ? "Your subjects"
+                      : "Available subjects"}
+                  </h3>
+                  <Link href="/departments" className="accent text-sm font-semibold">
+                    Browse all departments →
+                  </Link>
+                </div>
+              )}
+              {!liveSubjects || !liveSubjects.length ? (
+                <div className="panel">
                   <p>
-                    {s.code} · {s.regulation}
+                    {page === "dashboard" && (profile?.department_id || profile?.semester_id)
+                      ? "No subjects have been added for your department and semester yet. Use the hierarchy browser above to explore other semesters."
+                      : "No subjects have been assigned yet."}
                   </p>
                 </div>
-                <ChevronRight />
-              </Link>
-            ))}
-          </div>
-        ))}
+              ) : (
+                <div className="gridcards">
+                  {liveSubjects.map((s) => (
+                    <Link className="card" key={s.id} href={"/subjects/" + s.id}>
+                      <div>
+                        <h3>{s.subject_name}</h3>
+                        <p>
+                          {s.subject_code} · {s.regulation}
+                          {s.department ? ` · ${s.department.code}` : ""}
+                          {s.semester ? ` · Sem ${s.semester.semester_number}` : ""}
+                        </p>
+                        <div className="mt-1.5">
+                          <span className="badge badge-blue">
+                            {s.unit_count ?? 0} {s.unit_count === 1 ? "unit" : "units"}
+                          </span>
+                        </div>
+                      </div>
+                      <ChevronRight />
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {notices && (
         <>

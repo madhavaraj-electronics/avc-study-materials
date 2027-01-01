@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
@@ -22,8 +22,8 @@ import {
 } from "lucide-react";
 import { Link } from "./Link";
 import { Button } from "./ui/button";
-import { type Department, semesters } from "../lib/catalog";
-import { fetchLiveDepartments, fetchLiveSemesters } from "./api";
+import { type Department } from "../lib/catalog";
+import { listDepartments, listSemesters } from "../lib/academics";
 import { useAuth } from "./authContext";
 import Workspace from "./workspace";
 
@@ -57,7 +57,7 @@ export function SearchBox({ value = "" }: { value?: string }) {
 export function Portal({
   path,
   departments: initialDepartments,
-  terms: initialTerms = semesters,
+  terms: initialTerms = [],
 }: {
   terms?: number[];
   path: string[];
@@ -69,6 +69,9 @@ export function Portal({
   const [open, setOpen] = useState(false);
   const [departments, setDepartments] = useState<Department[]>(initialDepartments);
   const [terms, setTerms] = useState<number[]>(initialTerms);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogVersion, setCatalogVersion] = useState(0);
 
   const signed = authStatus === "authenticated";
   const refreshing = authStatus === "loading";
@@ -94,31 +97,35 @@ export function Portal({
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([fetchLiveDepartments(), fetchLiveSemesters()])
-      .then(([liveDeps, liveTerms]) => {
-        if (!active) return;
-        if (liveDeps && liveDeps.length > 0) {
-          setDepartments(
-            liveDeps.map((d) => ({
-              id: String(d.id),
-              code: String(d.code),
-              name: String(d.name),
-            })),
-          );
-        }
-        if (liveTerms && liveTerms.length > 0) {
-          setTerms(liveTerms);
-        }
-      })
-      .catch(() => {
-        // Keep initial catalog fallback silently.
-      });
-    return () => {
-      active = false;
-    };
+  const refreshCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setCatalogError("");
+    try {
+      const [liveDeps, liveTerms] = await Promise.all([
+        listDepartments(),
+        listSemesters(),
+      ]);
+      setDepartments(
+        liveDeps.map((d) => ({
+          id: d.id,
+          code: d.code,
+          name: d.name,
+        })),
+      );
+      setTerms(liveTerms.map((s) => s.semester_number));
+      setCatalogVersion((v) => v + 1);
+    } catch (e) {
+      setCatalogError(
+        (e as Error).message || "Unable to load departments and semesters from Supabase.",
+      );
+    } finally {
+      setCatalogLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void refreshCatalog();
+  }, [refreshCatalog]);
 
   async function handleLogout() {
     await signOut();
@@ -289,51 +296,65 @@ export function Portal({
               <p className="mt-2">
                 Choose your department to explore study materials.
               </p>
-              <div className="gridcards">
-                {departments.map((d) => {
-                  const i = [
-                    "ECE",
-                    "CSE",
-                    "EEE",
-                    "MECH",
-                    "CIVIL",
-                    "AI & DS",
-                  ].indexOf(d.code);
-                  const Icon =
-                    [Cpu, CodeXml, Zap, Cog, Building2, BrainCircuit][i] ||
-                    BookOpen;
-                  return (
-                    <Link
-                      className="card"
-                      href={"/departments/" + d.id}
-                      key={d.id}
-                    >
-                      <span
-                        className="tile"
-                        style={{
-                          color:
-                            [
-                              "#2368ea",
-                              "#7c3aed",
-                              "#d88400",
-                              "#0a9684",
-                              "#e66630",
-                              "#d13b91",
-                            ][i] || "var(--blue)",
-                        }}
+              {catalogError && (
+                <div role="alert" className="panel mt-4 text-sm text-red-600 row justify-between flex-wrap gap-2">
+                  <span>{catalogError}</span>
+                  <Button variant="outline" className="h-8 px-3 text-xs" onClick={() => void refreshCatalog()}>
+                    Retry
+                  </Button>
+                </div>
+              )}
+              {catalogLoading && !departments.length ? (
+                <p role="status" className="mt-4">Loading departments from Supabase…</p>
+              ) : (
+                <div className="gridcards">
+                  {departments.map((d) => {
+                    const i = [
+                      "ECE",
+                      "CSE",
+                      "EEE",
+                      "MECH",
+                      "CIVIL",
+                      "AI & DS",
+                    ].indexOf(d.code);
+                    const Icon =
+                      [Cpu, CodeXml, Zap, Cog, Building2, BrainCircuit][i] ||
+                      BookOpen;
+                    return (
+                      <Link
+                        className="card"
+                        href={"/departments/" + d.id}
+                        key={d.id}
                       >
-                        <Icon size={31} strokeWidth={1.8} />
-                      </span>
-                      <div>
-                        <h3>{d.code}</h3>
-                        <p>{d.name}</p>
-                      </div>
-                      <ArrowRight size={19} />
-                    </Link>
-                  );
-                })}
-              </div>
-              {!departments.length && <p>No active departments.</p>}
+                        <span
+                          className="tile"
+                          style={{
+                            color:
+                              [
+                                "#2368ea",
+                                "#7c3aed",
+                                "#d88400",
+                                "#0a9684",
+                                "#e66630",
+                                "#d13b91",
+                              ][i] || "var(--blue)",
+                          }}
+                        >
+                          <Icon size={31} strokeWidth={1.8} />
+                        </span>
+                        <div>
+                          <h3>{d.code}</h3>
+                          <p>{d.name}</p>
+                        </div>
+                        <ArrowRight size={19} />
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+              {!catalogLoading && !catalogError && !departments.length && (
+                <p className="mt-4">No departments have been added yet.</p>
+              )}
             </>
           ) : page === "departments" && dep && !sem ? (
             <>
@@ -342,24 +363,32 @@ export function Portal({
               </Link>
               <h1>{dep.name}</h1>
               <p>Select your semester</p>
-              <div className="gridcards">
-                {terms.map((s) => (
-                  <Link
-                    className="card"
-                    href={"/departments/" + id + "/" + s}
-                    key={s}
-                  >
-                    <h3>Semester {s}</h3>
-                    <ChevronRight />
-                  </Link>
-                ))}
-              </div>
+              {catalogLoading && !terms.length ? (
+                <p role="status" className="mt-4">Loading semesters from Supabase…</p>
+              ) : !terms.length ? (
+                <p className="mt-4">No semesters have been configured yet.</p>
+              ) : (
+                <div className="gridcards">
+                  {terms.map((s) => (
+                    <Link
+                      className="card"
+                      href={"/departments/" + id + "/" + s}
+                      key={s}
+                    >
+                      <h3>Semester {s}</h3>
+                      <ChevronRight />
+                    </Link>
+                  ))}
+                </div>
+              )}
             </>
           ) : (
             <Workspace
               key={path.join("/")}
               departments={departments}
               path={path}
+              catalogVersion={catalogVersion}
+              onCatalogChange={refreshCatalog}
             />
           )}
         </section>

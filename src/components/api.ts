@@ -37,7 +37,7 @@ export async function fetchLiveDepartments(): Promise<Row[] | null> {
     .select("id, code, name, description, created_at")
     .order("code", { ascending: true });
 
-  if (error || !data || !data.length) return null;
+  if (error || !data) return null;
   return data.map((d) => ({ ...d, active: true }));
 }
 
@@ -51,7 +51,7 @@ export async function fetchLiveSemesters(): Promise<number[] | null> {
     .select("id, semester_number")
     .order("semester_number", { ascending: true });
 
-  if (error || !data || !data.length) return null;
+  if (error || !data) return null;
   return data.map((s) => s.semester_number);
 }
 
@@ -261,14 +261,10 @@ export async function api(
                   .from("units")
                   .select("id, unit_number")
                   .eq("subject_id", mapped[0].id);
-                if (unitRows && unitRows.length > 0) {
-                  mapped[0].units = Math.max(...unitRows.map((u) => u.unit_number));
-                }
+                mapped[0].units = unitRows ? unitRows.length : 0;
               }
             }
-            if (mapped.length > 0) {
-              return { profile: previewProfile, subjects: mapped, liveDatabase: true };
-            }
+            return { profile: previewProfile, subjects: mapped, liveDatabase: true };
           }
         }
 
@@ -280,7 +276,7 @@ export async function api(
             .order("created_at", { ascending: false });
           if (body.subject) q = q.eq("subject_id", String(body.subject));
           const { data: matRows, error: matErr } = await q;
-          if (!matErr && matRows && matRows.length > 0) {
+          if (!matErr && matRows) {
             return {
               profile: previewProfile,
               liveDatabase: true,

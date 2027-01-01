@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { HashRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./components/authContext";
 import { Portal } from "./components/portal";
-import { initial, semesters } from "./lib/catalog";
 
 function CatchAllPortal() {
   const { pathname } = useLocation();
@@ -27,8 +26,8 @@ function CatchAllPortal() {
   return (
     <Portal
       path={segments}
-      departments={initial}
-      terms={semesters}
+      departments={[]}
+      terms={[]}
     />
   );
 }

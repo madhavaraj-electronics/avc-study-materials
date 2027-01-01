@@ -28,7 +28,9 @@ import { Link } from "./Link";
 import { forms, formatRupees, label } from "../lib/forms";
 import { Button } from "./ui/button";
 import { api, type Row } from "./api";
+import { AcademicAdmin } from "./AcademicAdmin";
 import { useAuth } from "./authContext";
+import { getAcademicCounts, type AcademicCounts } from "../lib/academics";
 import type { ProfileRow } from "../lib/database.types";
 
 const ADMIN_SECTIONS = [
@@ -171,15 +173,31 @@ function DashboardView({
   data: Row;
   adminProfile?: ProfileRow | null;
 }) {
+  const [counts, setCounts] = useState<AcademicCounts | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getAcademicCounts()
+      .then((c) => {
+        if (active) setCounts(c);
+      })
+      .catch(() => {
+        // Leave counts unset if Supabase count query fails.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const s = data.stats || {};
   const cards = [
-    { label: "Registered Students", value: s.students ?? 0, icon: Users, sub: `${s.suspended_students ?? 0} suspended (sample)` },
-    { label: "Departments", value: s.departments ?? 0, icon: Building2, sub: "Academic branches" },
-    { label: "Subjects", value: s.subjects ?? 0, icon: BookOpen, sub: "Sample preview catalog" },
-    { label: "Uploaded PDFs", value: s.pdfs ?? 0, icon: FileText, sub: `${s.published_materials ?? 0} published (sample)` },
-    { label: "Total PDF Views", value: s.views ?? 0, icon: Eye, sub: "Sample preview count" },
-    { label: "Total Downloads", value: s.downloads ?? 0, icon: Download, sub: "Sample preview count" },
-    { label: "Successful Payments", value: s.paid_orders ?? 0, icon: CheckCircle2, sub: `${s.failed_orders ?? 0} failed (sample)` },
+    { label: "Departments", value: counts ? counts.departments : "…", icon: Building2, sub: "Live in Supabase" },
+    { label: "Semesters", value: counts ? counts.semesters : "…", icon: LayoutDashboard, sub: "Live in Supabase" },
+    { label: "Subjects", value: counts ? counts.subjects : "…", icon: BookOpen, sub: "Live in Supabase" },
+    { label: "Units", value: counts ? counts.units : "…", icon: ClipboardList, sub: "Live in Supabase" },
+    { label: "Uploaded PDFs", value: s.pdfs ?? 0, icon: FileText, sub: "Pending Phase 6" },
+    { label: "Registered Students", value: s.students ?? 0, icon: Users, sub: "Sample view" },
+    { label: "Total PDF Views", value: s.views ?? 0, icon: Eye, sub: "Pending Phase 6" },
     { label: "Total Revenue", value: formatRupees(s.revenue_paise || 0), icon: IndianRupee, sub: "Payments inactive" },
   ];
 
@@ -190,21 +208,21 @@ function DashboardView({
           <h2>Admin Dashboard</h2>
           <p>
             Signed in as <strong>{adminProfile?.full_name || "Administrator"}</strong>
-            {adminProfile?.email ? ` (${adminProfile.email})` : ""}. Live management tools, PDF uploads, and payments are planned for Phase 5.
+            {adminProfile?.email ? ` (${adminProfile.email})` : ""}. Departments, semesters, subjects, and units are connected live to Supabase.
           </p>
         </div>
         <div className="row flex-wrap gap-2">
           <Link
-            href="/admin/materials"
+            href="/admin/subjects"
             className="bg-blue-600 text-white hover:text-white! hover:bg-blue-700 text-sm font-semibold px-4 py-2 rounded-lg inline-flex items-center gap-1.5"
           >
-            <Plus size={16} /> Upload PDF
+            <Plus size={16} /> Manage Subjects
           </Link>
           <Link
-            href="/admin/students"
+            href="/admin/departments"
             className="border border-slate-300 dark:border-slate-600 text-sm font-semibold px-4 py-2 rounded-lg"
           >
-            Manage Students
+            Manage Departments
           </Link>
         </div>
       </div>
@@ -440,12 +458,14 @@ export function Admin({
   data,
   offset,
   adminProfile,
+  onCatalogChange,
 }: {
   section: string;
   table: string;
   data: Row;
   offset: number;
   adminProfile?: ProfileRow | null;
+  onCatalogChange?: () => void;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -570,8 +590,8 @@ export function Admin({
       </aside>
 
       <div className="stack">
-        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-sm text-amber-950 dark:border-amber-600/70 dark:bg-amber-950/50 dark:text-amber-100">
-          <strong>Admin Access Verified:</strong> Your administrator session is authenticated and verified via Supabase. Table records, PDF uploads, payments, and editing actions below remain read-only sample views until Phase 5.
+        <div className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-100">
+          <strong>Live Database Connected:</strong> Departments, Semesters, Subjects, and Units are managed directly in Supabase. PDF uploads, student management actions, and payments remain read-only until later phases.
         </div>
 
         {toast && (
@@ -590,6 +610,13 @@ export function Admin({
 
         {section === "dashboard" ? (
           <DashboardView data={data} adminProfile={adminProfile} />
+        ) : section === "departments" || section === "subjects" ? (
+          <AcademicAdmin
+            section={section}
+            activeTable={table}
+            onCatalogChange={onCatalogChange}
+            onToast={showToast}
+          />
         ) : section === "settings" ? (
           <SettingsView data={data} onToast={showToast} />
         ) : (

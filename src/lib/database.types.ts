@@ -71,6 +71,9 @@ export type MaterialRow = {
   file_size_bytes: number | null;
   page_count: number | null;
   allow_download: boolean;
+  download_price_paise: number;
+  view_count: number;
+  download_count: number;
   published: boolean;
   uploaded_by: string | null;
   created_at: string;
@@ -125,6 +128,18 @@ export type Database = {
       is_admin: {
         Args: Record<PropertyKey, never>;
         Returns: boolean;
+      };
+      is_active_user: {
+        Args: Record<PropertyKey, never>;
+        Returns: boolean;
+      };
+      increment_material_view: {
+        Args: { p_material_id: string };
+        Returns: undefined;
+      };
+      increment_material_download: {
+        Args: { p_material_id: string };
+        Returns: undefined;
       };
     };
     Enums: {

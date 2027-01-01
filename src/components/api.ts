@@ -396,11 +396,11 @@ export async function api(
     // dashboard
     return {
       profile: previewProfile,
-      subjects: getSubjectRows(previewProfile.department_id, previewProfile.semester),
+      subjects: [],
       notices: sampleAnnouncements.slice(0, 3),
-      recent: filterMaterials({}, "recent").slice(0, 4),
-      saved: filterMaterials({}, "saved").slice(0, 4),
-      items: filterMaterials({}, "all").slice(0, 6),
+      recent: [],
+      saved: [],
+      items: [],
     };
   }
 

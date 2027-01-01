@@ -6,10 +6,10 @@ import {
   CheckCircle2,
   ChevronRight,
   Download,
+  ExternalLink,
+  Eye,
   Lock,
   Maximize,
-  Minus,
-  Plus,
 } from "lucide-react";
 import { Link } from "./Link";
 import { type Department } from "../lib/catalog";
@@ -23,6 +23,17 @@ import {
   type SubjectWithRelations,
   type UnitWithRelations,
 } from "../lib/academics";
+import {
+  CATEGORY_LABEL_MAP,
+  MATERIAL_CATEGORIES,
+  createSignedPdfUrl,
+  formatFileSize,
+  getMaterialById,
+  listMaterials,
+  recordMaterialDownload,
+  recordMaterialView,
+  type MaterialWithRelations,
+} from "../lib/materials";
 import { Button } from "./ui/button";
 import { api, type Row } from "./api";
 import Auth, { actions } from "./auth";
@@ -40,188 +51,214 @@ const PROTECTED_STUDENT_PAGES = new Set([
 ]);
 
 function Reader({ id }: { id: string }) {
-  const [doc, setDoc] = useState<Row>();
-  const [scale, setScale] = useState(100);
+  const { isAdminVerified } = useAuth();
+  const [material, setMaterial] = useState<MaterialWithRelations | null>(null);
+  const [pdfUrl, setPdfUrl] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
   const [showPayModal, setShowPayModal] = useState(false);
 
-  async function load(number?: number) {
-    setBusy(true);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    setPdfUrl("");
+
+    async function load() {
+      try {
+        const record = await getMaterialById(id);
+        if (!active) return;
+        if (!record) {
+          setError("Study material not found or is not published yet.");
+          return;
+        }
+        setMaterial(record);
+
+        if (!record.file_path) {
+          setError("No PDF file has been uploaded for this material yet.");
+          return;
+        }
+
+        const signedUrl = await createSignedPdfUrl(record.file_path, { expiresIn: 900 });
+        if (!active) return;
+        setPdfUrl(signedUrl);
+
+        // Record view once on open (enforced server-side via atomic RPC).
+        void recordMaterialView(record.id);
+      } catch (e) {
+        if (active) setError((e as Error).message || "Unable to open PDF material.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void load();
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  const pricePaise = Number(material?.download_price_paise || 0);
+  const canDownloadFree =
+    isAdminVerified ||
+    Boolean(material?.allow_download && pricePaise === 0);
+  const needsPayment =
+    !isAdminVerified && Boolean(material?.allow_download && pricePaise > 0);
+
+  async function handleDownload() {
+    if (!material?.file_path || downloading) return;
+    setDownloading(true);
+    setError("");
     try {
-      setDoc(await api("read", { id, number }));
-      setError("");
+      const signedUrl = await createSignedPdfUrl(material.file_path, {
+        download: material.file_name || `${material.title}.pdf`,
+        expiresIn: 300,
+      });
+      const anchor = document.createElement("a");
+      anchor.href = signedUrl;
+      anchor.download = material.file_name || "document.pdf";
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      await recordMaterialDownload(material.id);
     } catch (e) {
-      setError((e as Error).message);
+      setError((e as Error).message || "Unable to download PDF.");
     } finally {
-      setBusy(false);
+      setDownloading(false);
     }
   }
 
-  useEffect(() => {
-    api("read", { id })
-      .then(setDoc)
-      .catch((e) => setError(e.message));
-  }, [id]);
-
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (!doc || busy) return;
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === "ArrowLeft" && doc.page > 1) load(doc.page - 1);
-      if (e.key === "ArrowRight" && doc.page < doc.pages) load(doc.page + 1);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
-
   return (
     <div id="reader" className="stack bg-slate-900 text-white p-3 sm:p-4 rounded-xl">
+      <div className="row justify-between flex-wrap gap-2">
+        <Link href="/materials" className="text-xs font-semibold text-blue-300 hover:underline">
+          ← Back to study materials
+        </Link>
+        {material?.subject && (
+          <Link
+            href={`/subjects/${material.subject.id}`}
+            className="text-xs text-slate-300 hover:underline"
+          >
+            {material.subject.department?.code ? `${material.subject.department.code} · ` : ""}
+            {material.subject.semester ? `Sem ${material.subject.semester.semester_number} · ` : ""}
+            {material.subject.subject_code}
+          </Link>
+        )}
+      </div>
+
       {error && (
         <div role="alert" className="rounded-lg bg-red-900/60 border border-red-500/40 px-3 py-2 text-sm text-red-100">
           {error}
         </div>
       )}
-      {doc && (
+
+      {material && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-white text-lg">{doc.title}</h3>
-              <p className="text-xs text-slate-300 mt-0.5 inline-flex items-center gap-1.5">
-                <BookOpen size={13} /> Sample reader layout · {doc.watermark}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-white text-lg truncate">{material.title}</h3>
+              <p className="text-xs text-slate-300 mt-0.5 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1">
+                  <BookOpen size={13} /> Free online reading
+                </span>
+                <span>· {CATEGORY_LABEL_MAP[material.category] || material.category}</span>
+                {material.unit ? <span>· Unit {material.unit.unit_number}</span> : null}
+                {material.page_count ? <span>· {material.page_count} pages</span> : null}
+                {material.file_size_bytes ? (
+                  <span>· {formatFileSize(material.file_size_bytes)}</span>
+                ) : null}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {doc.needsPayment ? (
+              {pdfUrl && (
+                <a
+                  href={pdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-600 px-3 h-9 text-xs font-semibold text-white hover:bg-slate-800"
+                >
+                  <ExternalLink size={14} /> Open in tab
+                </a>
+              )}
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-9 w-9 text-white hover:text-blue-300"
+                aria-label="Toggle fullscreen"
+                onClick={() =>
+                  document.fullscreenElement
+                    ? document.exitFullscreen()
+                    : document.getElementById("reader")?.requestFullscreen?.()
+                }
+              >
+                <Maximize size={16} />
+              </Button>
+              {material.file_path && canDownloadFree && (
+                <Button
+                  disabled={downloading}
+                  onClick={() => void handleDownload()}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 px-3 text-xs"
+                >
+                  <Download size={14} />
+                  {downloading ? "Preparing…" : "Download PDF"}
+                </Button>
+              )}
+              {material.file_path && needsPayment && (
                 <Button
                   onClick={() => setShowPayModal(true)}
                   className="bg-amber-500 hover:bg-amber-600 text-slate-950 h-9 px-3 text-xs"
                 >
                   <Lock size={14} />
-                  Buy PDF Download · {formatRupees(doc.price_paise)}
+                  Buy PDF Download · {formatRupees(pricePaise)}
                 </Button>
-              ) : (
-                <Button
-                  onClick={() => setError("PDF storage downloads will be connected in a later phase.")}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 px-3 text-xs"
-                >
-                  <Download size={14} />
-                  Download PDF
-                </Button>
+              )}
+              {material.file_path && !material.allow_download && !isAdminVerified && (
+                <span className="inline-flex items-center gap-1 rounded-lg bg-slate-800 border border-slate-600 px-3 h-9 text-xs text-slate-300">
+                  <Eye size={14} /> View only
+                </span>
               )}
             </div>
           </div>
 
-          <div className="row justify-center flex-wrap gap-2 sticky top-0 z-10 bg-slate-900/95 py-2 border-y border-slate-700">
-            <Button
-              disabled={busy || doc.page <= 1}
-              onClick={() => load(doc.page - 1)}
-              className="h-9 px-3 text-xs"
-            >
-              Prev
-            </Button>
-            <div className="row gap-1 text-sm">
-              <input
-                type="number"
-                min={1}
-                max={doc.pages}
-                aria-label="Jump to page"
-                className="w-14 rounded bg-slate-800 border border-slate-600 px-2 py-1 text-center text-white text-xs"
-                value={doc.page}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (n >= 1 && n <= doc.pages) load(n);
-                }}
-              />
-              <span className="text-slate-300">/ {doc.pages}</span>
-            </div>
-            <Button
-              disabled={busy || doc.page >= doc.pages}
-              onClick={() => load(doc.page + 1)}
-              className="h-9 px-3 text-xs"
-            >
-              Next
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-9 w-9 text-white hover:text-blue-300"
-              aria-label="Zoom out"
-              onClick={() => setScale(Math.max(50, scale - 25))}
-            >
-              <Minus size={16} />
-            </Button>
-            <button
-              type="button"
-              onClick={() => setScale(100)}
-              className="text-xs font-semibold text-slate-200 min-w-[42px]"
-            >
-              {scale}%
-            </button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-9 w-9 text-white hover:text-blue-300"
-              aria-label="Zoom in"
-              onClick={() => setScale(Math.min(200, scale + 25))}
-            >
-              <Plus size={16} />
-            </Button>
-            <Button
-              size="icon"
-              variant="ghost"
-              className="h-9 w-9 text-white hover:text-blue-300"
-              aria-label="Toggle fullscreen"
-              onClick={() =>
-                document.fullscreenElement
-                  ? document.exitFullscreen()
-                  : document.getElementById("reader")?.requestFullscreen?.()
-              }
-            >
-              <Maximize size={16} />
-            </Button>
-          </div>
-
-          <progress className="w-full h-1.5" value={doc.page} max={doc.pages} />
-
-          <div
-            className="overflow-auto max-h-[78vh] select-none bg-slate-950/60 rounded-lg p-2"
-            onContextMenu={(e) => e.preventDefault()}
-          >
-            <img
-              src={doc.image}
-              draggable={false}
-              style={{ width: scale + "%", maxWidth: "none" }}
-              className="mx-auto rounded shadow-lg"
-              alt={"Preview page " + doc.page}
-            />
-          </div>
-          <p className="text-[11px] text-slate-400 text-center">
-            Document preview layout. Storage downloads will be enabled in a later phase.
-          </p>
+          {material.description && (
+            <p className="text-sm text-slate-300">{material.description}</p>
+          )}
         </>
       )}
 
-      {(busy || (!doc && !error)) && (
-        <p role="status" className="text-center py-6 text-slate-300">
-          Rendering preview page…
+      {loading && (
+        <p role="status" className="text-center py-8 text-slate-300">
+          Loading PDF securely from Supabase Storage…
         </p>
       )}
 
-      {showPayModal && doc && (
+      {!loading && pdfUrl && (
+        <div className="rounded-lg overflow-hidden border border-slate-700 bg-white">
+          <iframe
+            src={pdfUrl}
+            title={material?.title || "PDF Reader"}
+            className="w-full h-[76vh]"
+          />
+        </div>
+      )}
+
+      {showPayModal && material && (
         <div className="modal-backdrop text-slate-900 dark:text-slate-100" role="dialog" aria-modal="true">
           <div className="modal-card stack">
             <h3>Unlock PDF Download</h3>
             <p>
-              Online reading for <strong>{doc.title}</strong> is always free. Download pricing UI example:{" "}
-              <strong>{formatRupees(doc.price_paise)}</strong>.
+              Online reading for <strong>{material.title}</strong> is always free. Download price:{" "}
+              <strong>{formatRupees(pricePaise)}</strong>.
             </p>
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-100">
-              Payment processing is not enabled in Phase 3.
+              Online payment checkout is not enabled yet. You can continue reading this PDF online for free.
             </div>
             <div className="row justify-end gap-2">
               <Button variant="outline" onClick={() => setShowPayModal(false)}>
-                Close preview
+                Close
               </Button>
             </div>
           </div>
@@ -247,18 +284,29 @@ function Items({ items, title }: { items: Row[]; title: string }) {
             <Link className="flex-1 min-w-0" href={"/reader/" + i.id}>
               <strong>{i.title}</strong>
               <p className="text-sm">
-                {i.code} · {i.category} {i.unit ? " · Unit " + i.unit : ""}
-                {i.pages ? ` · ${i.pages} pages` : ""}
+                {[
+                  i.code || i.subject?.subject_code,
+                  CATEGORY_LABEL_MAP[i.category] || i.category,
+                  i.unit_number ? `Unit ${i.unit_number}` : i.unit ? `Unit ${i.unit}` : "",
+                  i.pages || i.page_count ? `${i.pages || i.page_count} pages` : "",
+                  i.file_size_bytes ? formatFileSize(i.file_size_bytes) : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </p>
               <div className="flex flex-wrap gap-2 mt-1 text-xs">
                 <span className="badge badge-green">Free to read</span>
-                {price > 0 && (
+                {i.allow_download === false ? (
+                  <span className="badge badge-blue">View only</span>
+                ) : price > 0 ? (
                   <span className="badge badge-amber">
                     Download {formatRupees(price)}
                   </span>
+                ) : (
+                  <span className="badge badge-blue">Free download</span>
                 )}
-                {i.last_page && (
-                  <span className="muted">Last read: Page {i.last_page}</span>
+                {typeof i.view_count === "number" && (
+                  <span className="muted">{i.view_count} views</span>
                 )}
               </div>
             </Link>
@@ -766,6 +814,9 @@ export default function Workspace({
   } | null>(null);
   const [academicLoading, setAcademicLoading] = useState(false);
   const [academicError, setAcademicError] = useState("");
+  const [liveMaterials, setLiveMaterials] = useState<Row[] | null>(null);
+  const [materialsLoading, setMaterialsLoading] = useState(false);
+  const [materialsError, setMaterialsError] = useState("");
 
   const isAuthPage = Object.hasOwn(actions, page) || page === "verify";
   const isAdminLogin = page === "admin" && id === "login";
@@ -866,6 +917,64 @@ export default function Workspace({
     authStatus,
     profile?.department_id,
     profile?.semester_id,
+    catalogVersion,
+  ]);
+
+  // Fetch live published PDF materials from Supabase for /materials and /dashboard
+  useEffect(() => {
+    if (isAuthPage || isAdminLogin || isProtectedAdmin) return;
+    if (page === "dashboard" && authStatus !== "authenticated") return;
+    if (!["dashboard", "materials"].includes(page)) return;
+
+    const query = Object.fromEntries(new URLSearchParams(location.search));
+    let active = true;
+    setMaterialsLoading(true);
+    setMaterialsError("");
+
+    listMaterials({
+      publishedOnly: true,
+      departmentId: query.department || undefined,
+      semesterNumber: query.semester ? Number(query.semester) : undefined,
+      subjectId: query.subject || undefined,
+      unitNumber: query.unit ? Number(query.unit) : undefined,
+      category: query.category || undefined,
+      search: query.q || undefined,
+      sort: query.sort === "title" ? "title" : "latest",
+    })
+      .then((rows) => {
+        if (!active) return;
+        setLiveMaterials(
+          rows.map((m) => ({
+            ...m,
+            code: m.subject?.subject_code || "",
+            unit_number: m.unit?.unit_number ?? null,
+            unit: m.unit?.unit_number ?? null,
+            pages: m.page_count ?? null,
+          })),
+        );
+      })
+      .catch((e) => {
+        if (active) {
+          setMaterialsError(
+            (e as Error).message || "Unable to load study materials from Supabase.",
+          );
+          setLiveMaterials([]);
+        }
+      })
+      .finally(() => {
+        if (active) setMaterialsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    page,
+    location.search,
+    isAuthPage,
+    isAdminLogin,
+    isProtectedAdmin,
+    authStatus,
     catalogVersion,
   ]);
 
@@ -1239,7 +1348,7 @@ export default function Workspace({
                       name: "Semester " + s.semester_number,
                     })),
                   ],
-                  ["category", data.categories],
+                  ["category", MATERIAL_CATEGORIES.map((c) => ({ id: c.value, name: c.label }))],
                 ] as [string, Row[]][]
               ).map(([k, list]) => (
                 <select
@@ -1468,18 +1577,33 @@ export default function Workspace({
         </>
       )}
 
-      {items && (
-        <Items
-          items={items}
-          title={page === "dashboard" ? "Recently uploaded" : "Study materials"}
-        />
+      {["dashboard", "materials"].includes(page) && (
+        <div className="stack">
+          {materialsError && (
+            <div role="alert" className="panel text-sm text-red-600">
+              {materialsError}
+            </div>
+          )}
+          {materialsLoading ? (
+            <p role="status">Loading study materials from Supabase…</p>
+          ) : (
+            <Items
+              items={liveMaterials || []}
+              title={page === "dashboard" ? "Recently uploaded" : "Study materials"}
+            />
+          )}
+        </div>
       )}
 
-      {data.recent && (
-        <>
-          <Items title="Recently viewed" items={data.recent} />
-          <Items title="Bookmarks" items={data.saved} />
-        </>
+      {!["dashboard", "materials"].includes(page) && items && (
+        <Items items={items} title="Study materials" />
+      )}
+
+      {data.recent && data.recent.length > 0 && (
+        <Items title="Recently viewed" items={data.recent} />
+      )}
+      {data.saved && data.saved.length > 0 && (
+        <Items title="Bookmarks" items={data.saved} />
       )}
 
       <div className="row gap-4 text-sm font-semibold">

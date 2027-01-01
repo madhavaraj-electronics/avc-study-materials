@@ -29,8 +29,10 @@ import { forms, formatRupees, label } from "../lib/forms";
 import { Button } from "./ui/button";
 import { api, type Row } from "./api";
 import { AcademicAdmin } from "./AcademicAdmin";
+import { MaterialsAdmin } from "./MaterialsAdmin";
 import { useAuth } from "./authContext";
 import { getAcademicCounts, type AcademicCounts } from "../lib/academics";
+import { getMaterialStats, type MaterialStats } from "../lib/materials";
 import type { ProfileRow } from "../lib/database.types";
 
 const ADMIN_SECTIONS = [
@@ -174,6 +176,7 @@ function DashboardView({
   adminProfile?: ProfileRow | null;
 }) {
   const [counts, setCounts] = useState<AcademicCounts | null>(null);
+  const [matStats, setMatStats] = useState<MaterialStats | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -182,7 +185,14 @@ function DashboardView({
         if (active) setCounts(c);
       })
       .catch(() => {
-        // Leave counts unset if Supabase count query fails.
+        // Leave counts unset if unavailable.
+      });
+    getMaterialStats()
+      .then((ms) => {
+        if (active) setMatStats(ms);
+      })
+      .catch(() => {
+        // Leave material stats unset if migration 0005 isn't applied yet.
       });
     return () => {
       active = false;
@@ -195,9 +205,9 @@ function DashboardView({
     { label: "Semesters", value: counts ? counts.semesters : "…", icon: LayoutDashboard, sub: "Live in Supabase" },
     { label: "Subjects", value: counts ? counts.subjects : "…", icon: BookOpen, sub: "Live in Supabase" },
     { label: "Units", value: counts ? counts.units : "…", icon: ClipboardList, sub: "Live in Supabase" },
-    { label: "Uploaded PDFs", value: s.pdfs ?? 0, icon: FileText, sub: "Pending Phase 6" },
-    { label: "Registered Students", value: s.students ?? 0, icon: Users, sub: "Sample view" },
-    { label: "Total PDF Views", value: s.views ?? 0, icon: Eye, sub: "Pending Phase 6" },
+    { label: "Uploaded PDFs", value: matStats ? matStats.withPdf : "…", icon: FileText, sub: matStats ? `${matStats.published} published` : "Live in Supabase" },
+    { label: "Total PDF Views", value: matStats ? matStats.totalViews : "…", icon: Eye, sub: "Live in Supabase" },
+    { label: "Total Downloads", value: matStats ? matStats.totalDownloads : "…", icon: Download, sub: "Live in Supabase" },
     { label: "Total Revenue", value: formatRupees(s.revenue_paise || 0), icon: IndianRupee, sub: "Payments inactive" },
   ];
 
@@ -208,21 +218,21 @@ function DashboardView({
           <h2>Admin Dashboard</h2>
           <p>
             Signed in as <strong>{adminProfile?.full_name || "Administrator"}</strong>
-            {adminProfile?.email ? ` (${adminProfile.email})` : ""}. Departments, semesters, subjects, and units are connected live to Supabase.
+            {adminProfile?.email ? ` (${adminProfile.email})` : ""}. Departments, semesters, subjects, units, and PDF materials are connected live to Supabase.
           </p>
         </div>
         <div className="row flex-wrap gap-2">
           <Link
-            href="/admin/subjects"
+            href="/admin/materials"
             className="bg-blue-600 text-white hover:text-white! hover:bg-blue-700 text-sm font-semibold px-4 py-2 rounded-lg inline-flex items-center gap-1.5"
           >
-            <Plus size={16} /> Manage Subjects
+            <Plus size={16} /> Upload PDF
           </Link>
           <Link
-            href="/admin/departments"
+            href="/admin/subjects"
             className="border border-slate-300 dark:border-slate-600 text-sm font-semibold px-4 py-2 rounded-lg"
           >
-            Manage Departments
+            Manage Subjects
           </Link>
         </div>
       </div>
@@ -591,7 +601,7 @@ export function Admin({
 
       <div className="stack">
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-sm text-blue-950 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-100">
-          <strong>Live Database Connected:</strong> Departments, Semesters, Subjects, and Units are managed directly in Supabase. PDF uploads, student management actions, and payments remain read-only until later phases.
+          <strong>Live Database & Storage Connected:</strong> Departments, Semesters, Subjects, Units, and PDF Materials are managed directly in Supabase. Student management actions and payment processing remain read-only until later phases.
         </div>
 
         {toast && (
@@ -617,6 +627,8 @@ export function Admin({
             onCatalogChange={onCatalogChange}
             onToast={showToast}
           />
+        ) : section === "materials" ? (
+          <MaterialsAdmin onToast={showToast} />
         ) : section === "settings" ? (
           <SettingsView data={data} onToast={showToast} />
         ) : (
